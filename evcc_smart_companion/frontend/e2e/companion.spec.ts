@@ -1,0 +1,103 @@
+import { expect, test } from '@playwright/test'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+const PHONE = 'http://127.0.0.1:8123'
+const capture = process.env.EVCCSC_CAPTURES
+if (capture) mkdirSync(capture, { recursive: true })
+
+test('dashboard renders two vehicles, navigates by keyboard and switches theme', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Overzicht' })).toBeVisible()
+  await expect(page.getByText('Dacia Spring', { exact: true })).toBeVisible()
+  await expect(page.getByText('Peugeot', { exact: true })).toBeVisible()
+  await expect(page.getByText('SoC onbekend').first()).toBeVisible()
+  if (capture) await page.screenshot({ path: join(capture, 'desktop.png') })
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'EVCC Smart Companion' })).toBeFocused()
+  await page.getByRole('button', { name: 'Donker thema' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  if (capture) await page.screenshot({ path: join(capture, 'dark.png') })
+  await page.getByRole('link', { name: 'Instellingen' }).click()
+  await page.getByLabel('Taal').selectOption('en')
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+})
+
+test('mobile menu, long labels and setup fit 390 px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.getByText('Dacia Spring', { exact: true })).toBeVisible()
+  if (capture) await page.screenshot({ path: join(capture, 'mobile.png') })
+  expect(await page.locator('body').evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('button', { name: 'Menu' }).click()
+  await page.getByRole('link', { name: 'Voertuigen' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Voertuigen' })).toBeVisible()
+  await page.getByLabel('Weergavenaam').first().fill('Eenvoertuigmeteenbewustlangenaamomdeweergavetetestenenomtekunnenterugzien')
+  const longHeading = page.getByRole('heading', { level: 2 }).first()
+  await expect(longHeading).toContainText('Eenvoertuigmeteenbewustlangenaam')
+  expect(await page.locator('body').evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Installatiehulp', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Home Assistant controleren' })).toBeVisible()
+  await page.getByRole('button', { name: 'Home Assistant testen' }).click()
+  await expect(page.getByText(/2026[.]12[.]0/)).toBeVisible()
+})
+
+test('calculate 30 percent of 26.8 kWh from the real mock stack', async ({ page }) => {
+  await page.goto('/#diagnostics')
+  await page.getByRole('combobox', { name: 'Voertuigen', exact: true }).selectOption('dacia')
+  await page.getByLabel('Deadline', { exact: true }).fill('morgen 07:00')
+  await page.getByRole('button', { name: 'Berekenen' }).click()
+  await expect(page.getByText('8,04 kWh · Aan de laadpaal')).toBeVisible()
+  await expect(page.getByText('8,04 kWh · In de accu')).toBeVisible()
+  await page.getByLabel('Deadline', { exact: true }).fill('ongeldig')
+  await page.getByRole('button', { name: 'Berekenen' }).click()
+  await expect(page.getByRole('alert')).toContainText('geldige datum en tijd')
+})
+
+test('REST notifications and WebSocket responses complete a mobile dry run', async ({ request }) => {
+  type Note = { title?: string; message: string; data?: { actions?: { title: string; action: string }[] } }
+  async function noteAction(title: string, button: string, reply?: string) {
+    let token: string | undefined
+    await expect.poll(async () => {
+      const response = await request.get(PHONE + '/mock/notifications')
+      const inbox = (await response.json()).mobile_app_alice as Note[] | undefined
+      token = inbox?.slice().reverse().find(note => note.title === title)?.data?.actions?.find(choice => choice.title === button)?.action
+      return token
+    }, { timeout: 12000 }).toMatch(/^EVCCSC_/)
+    const result = await request.post(PHONE + '/mock/mobile-action', {
+      data: { action: token, user_id: 'alice', reply_text: reply },
+    })
+    expect((await result.json()).listeners).toBeGreaterThan(0)
+  }
+  await noteAction('Dacia Spring aangesloten', 'Slimladen')
+  await noteAction('Dacia Spring · Slimladen', '+30%')
+  await noteAction('Dacia Spring · 30% bijladen', 'Ander tijdstip', 'morgen 07:00')
+  await expect.poll(async () => {
+    const response = await request.get(PHONE + '/mock/notifications')
+    return ((await response.json()).mobile_app_alice as Note[]).map(note => note.title)
+  }, { timeout: 12000 }).toContain('Testmodus. EVCC-opdracht gesimuleerd.')
+})
+
+test('loading, empty, partial data and permission states are explicit', async ({ page }) => {
+  await page.route('**/api/bootstrap', async route => {
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await route.continue()
+  })
+  await page.route('**/api/dashboard', route => route.fulfill({ json: {
+    evcc: 'unconfigured', ha: 'online', snapshot: null, sessions: [], notifications: [],
+    history: [], timezone: 'Europe/Amsterdam',
+  } }))
+  await page.goto('/')
+  await expect(page.getByRole('status')).toContainText('Bezig met verbinden')
+  await expect(page.getByText('Er zijn nog geen gebeurtenissen.')).toBeVisible()
+  await page.route('**/api/entities', route => route.fulfill({ status: 502, json: { detail: 'ha_unreachable' } }))
+  await page.getByRole('link', { name: 'Databronnen' }).click()
+  await expect(page.getByText('Home Assistant-entiteiten zijn tijdelijk niet beschikbaar.')).toBeVisible()
+  await page.unroute('**/api/bootstrap')
+  await page.route('**/api/bootstrap', route => route.fulfill({ status: 403, json: { detail: 'admin_required' } }))
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Toegang geweigerd' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Opnieuw proberen' })).toBeVisible()
+})

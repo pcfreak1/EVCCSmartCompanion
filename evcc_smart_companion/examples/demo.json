@@ -1,0 +1,22 @@
+{
+  "connection": {"url": "http://127.0.0.1:7070"},
+  "enabled": true,
+  "dry_run": true,
+  "identify_seconds": 0,
+  "vehicles": {
+    "dacia": {"name": "Dacia Spring", "capacity_kwh": 26.8, "percentages": [30, 60], "deadlines": ["07:00", "18:00"]},
+    "peugeot": {"name": "Peugeot", "capacity_kwh": 50, "percentages": [20, 40], "deadlines": ["08:00", "18:00"], "soc_plans": true}
+  },
+  "loadpoints": {
+    "1": {"name": "Oprit"},
+    "2": {"name": "Garage"}
+  },
+  "users": {
+    "alice": {"name": "Alice", "ha_user_id": "alice", "targets": ["notify.mobile_app_alice"]},
+    "bob": {"name": "Bob", "ha_user_id": "bob", "targets": ["notify.mobile_app_bob"], "language": "en"}
+  },
+  "groups": {
+    "family": {"name": "Gezin", "users": ["alice", "bob"], "targets": ["notify.mobile_app_alice", "notify.mobile_app_bob"]}
+  },
+  "default_routing": {"groups": ["family"]}
+}

@@ -1,0 +1,22 @@
+name: EVCC Smart Companion
+version: "0.1.0"
+slug: evcc_smart_companion
+description: Lokale laadplannen via Home Assistant en EVCC.
+url: https://github.com/pcfreak1/EVCCSmartCompanion
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8099
+panel_admin: true
+panel_title: EVCC Smart Companion
+panel_icon: mdi:ev-station
+homeassistant_api: true
+hassio_api: true
+hassio_role: default
+backup: cold
+options: {}
+schema: {}
