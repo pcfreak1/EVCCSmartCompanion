@@ -6,7 +6,6 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -15,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
-from .config import Connection, Model, Preview, Probe, Settings, Target
+from .config import Connection, Key, Model, Preview, Probe, Settings, Target
 from .flow import Flow
 from .integrations import EVVehicle, IntegrationError, Point, Snapshot, number
 from .planning import InputError, parse_amount, parse_deadline
@@ -33,6 +32,11 @@ class TestNotification(Model):
 class Simulation(Model):
     vehicle_id: str | None = Field(None, max_length=100)
     loadpoint_id: int = Field(1, ge=1, le=1024)
+
+
+class MobileSimulationRequest(Model):
+    target: Target
+    vehicle_id: Key | None = None
 
 
 def create_app(runtime: Runtime | None = None, *, background: bool = True):
@@ -264,6 +268,11 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
             raise HTTPException(404, "notification_test_not_found")
         return result
 
+    @app.post("/api/test/charging-flow")
+    async def test_charging_flow(request: Request, test: MobileSimulationRequest, _user: Admin):
+        sent = await state(request).simulate_mobile_flow(test.target, test.vehicle_id)
+        return {"sent": sent}
+
     @app.post("/api/preview")
     async def preview(request: Request, payload: Preview, _user: Admin):
         current = state(request)
@@ -320,16 +329,15 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
                 payload.vehicle_id: EVVehicle(id=payload.vehicle_id, name=payload.vehicle_id),
             }
         snapshot = Snapshot(version="0.321.0", writable=True, vehicles=vehicles, loadpoints={point.id: point})
-        with TemporaryDirectory(dir=current.store.path.parent) as temp:
-            isolated = Store(Path(temp) / "simulation.sqlite")
-            try:
-                simulation = Flow(isolated, current.evcc, current.ha)
-                simulation.ha_timezone = current.flow.ha_timezone
-                simulation.observe(snapshot, settings)
-                active, pending = isolated.dashboard()
-                return {"sessions": active, "flows": pending, "history": isolated.history()}
-            finally:
-                isolated.close()
+        isolated = Store(None)
+        try:
+            simulation = Flow(isolated, current.evcc, current.ha)
+            simulation.ha_timezone = current.flow.ha_timezone
+            simulation.observe(snapshot, settings)
+            active, pending = isolated.dashboard()
+            return {"sessions": active, "flows": pending, "history": isolated.history()}
+        finally:
+            isolated.close()
 
     dist = Path(os.getenv("EVCCSC_WEB", BASE / "frontend" / "dist"))
     if (dist / "assets").is_dir():

@@ -7,20 +7,30 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import insert, select, update
 
 from .config import Settings, Vehicle
-from .integrations import EVCC, HomeAssistant, IntegrationError, Point, Snapshot, number, timestamp
-from .notifications import allowed_user, button, local_deadline, recipients, translate
+from .integrations import ChargingBackend, HomeAssistant, IntegrationError, Point, Snapshot, number, timestamp
+from .notifications import (
+    CHARGE_ACTION,
+    SIMULATION_ACTION,
+    allowed_user,
+    button,
+    local_deadline,
+    recipients,
+    translate,
+)
 from .planning import Amount, InputError, energy_for, parse_amount, parse_deadline, suggestions
 from .storage import Store, actions, identifier, now_seconds, prompts, sessions
 
 
 class Flow:
-    def __init__(self, store: Store, evcc: EVCC, ha: HomeAssistant):
+    def __init__(self, store: Store, evcc: ChargingBackend, ha: HomeAssistant, *, simulation=False):
         self.store = store
         self.evcc = evcc
         self.ha = ha
         self.ha_timezone: str | None = None
         self.snapshot: Snapshot | None = None
         self.history_events: deque = deque(maxlen=200)
+        self.simulation = simulation
+        self.action_prefix = SIMULATION_ACTION if simulation else CHARGE_ACTION
 
     def zone(self, settings: Settings) -> ZoneInfo:
         try:
@@ -145,7 +155,7 @@ class Flow:
                     "value": value,
                 }
                 c.execute(insert(actions).values(id=token, prompt_id=prompt_id, data=data))
-                buttons.append(button(token, label, hint))
+                buttons.append(button(token, label, hint, prefix=self.action_prefix))
             if stage == "manage":
                 evcc_url = settings.connection.browser_url or settings.connection.url
                 if evcc_url:
@@ -156,12 +166,13 @@ class Flow:
                 "sent": False,
                 "cleared": False,
                 "payload": {
-                    "title": title,
+                    "title": translate(locale, "simulation_title", title=title) if self.simulation else title,
                     "message": message,
                     "data": {
                         "tag": f"evccsc-{prompt_id}",
                         "notification_icon": "mdi:ev-station",
                         "actions": buttons,
+                        **({"timeout": 60 * settings.prompt_minutes} if self.simulation else {}),
                     },
                 },
             }
@@ -193,15 +204,19 @@ class Flow:
             choices.sort(key=lambda choice: choice[0] != vehicle.preferred_mode)
             return text("connected", vehicle=name), text("how"), choices
         if stage == "amount":
+            percentages = vehicle.percentages
+            if vehicle.third_percentage is not None:
+                percentages += (vehicle.third_percentage,)
             choices = (
                 [
                     ("amount", f"+{value:g}%", "plan", f"{value:g}", None)
-                    for value in dict.fromkeys(vehicle.percentages)
+                    for value in dict.fromkeys(percentages)
                 ]
                 if vehicle.energy_plans
                 else []
             )
-            choices.append(("amount", text("manual"), "plan", None, text("manual_hint")))
+            if len(choices) < 3:
+                choices.append(("amount", text("manual"), "plan", None, text("manual_hint")))
             return text("smart_title", vehicle=name), text("amount"), choices
         if stage == "deadline":
             amount = Amount.model_validate(context["amount"])
@@ -211,7 +226,8 @@ class Flow:
                 for raw in context["suggestions"]
                 if (dt := timestamp(raw)) and dt > datetime.now(UTC)
             ]
-            choices.append(("deadline", text("other_time"), "plan", None, text("time_hint")))
+            if len(choices) < 3:
+                choices.append(("deadline", text("other_time"), "plan", None, text("time_hint")))
             return title, text("deadline"), choices
         if stage == "warning":
             title = text("deadline_warning")
@@ -292,8 +308,12 @@ class Flow:
                 retry = delivery.get(f"{kind}_retry", {})
                 if not delivery[kind] and retry.get("after", 0) <= current and retry.get("attempts", 0) < 6:
                     work.append((row, target, delivery, clear))
-        for offset in range(0, min(len(work), 32), 8):
-            await asyncio.gather(*(self.deliver(*entry) for entry in work[offset : offset + 8]))
+        work.sort(key=lambda entry: not entry[3])
+        work = work[:32]
+        first_send = next((index for index, entry in enumerate(work) if not entry[3]), len(work))
+        for batch in (work[:first_send], work[first_send:]):
+            for offset in range(0, len(batch), 8):
+                await asyncio.gather(*(self.deliver(*entry) for entry in batch[offset : offset + 8]))
 
     async def deliver(self, row, target, delivery, clear):
         kind = "cleared" if clear else "sent"
@@ -387,13 +407,14 @@ class Flow:
             return (action["data"], prompt, session) if session else None
 
     async def feedback(self, action, error, *, invalid_input=False):
-        title = "input_error" if invalid_input else "error"
+        locale = action["locale"]
+        title = translate(locale, "input_error" if invalid_input else "error")
         try:
             await self.ha.notify(
                 action["target"],
                 {
-                    "title": translate(action["locale"], title),
-                    "message": translate(action["locale"], str(error)),
+                    "title": translate(locale, "simulation_title", title=title) if self.simulation else title,
+                    "message": translate(locale, str(error)),
                 },
             )
         except IntegrationError:
@@ -404,9 +425,14 @@ class Flow:
         if not isinstance(data, dict) or not isinstance(event_context, dict):
             return
         action_id = data.get("action")
-        if not isinstance(action_id, str) or not action_id.startswith("EVCCSC_") or len(action_id) != 39:
+        prefix = self.action_prefix
+        if (
+            not isinstance(action_id, str)
+            or not action_id.startswith(prefix)
+            or len(action_id) != len(prefix) + 32
+        ):
             return
-        found = self.find_action(action_id[7:])
+        found = self.find_action(action_id[len(prefix) :])
         if not found or not settings.enabled:
             return
         action, prompt, session = found
@@ -479,7 +505,11 @@ class Flow:
         }
 
     def plan_context(self, amount: Amount, settings: Settings, point: Point) -> dict:
-        dates = suggestions(self.profile(settings, point).deadlines, datetime.now(UTC), self.zone(settings))
+        vehicle = self.profile(settings, point)
+        deadlines = vehicle.deadlines
+        if vehicle.third_deadline is not None:
+            deadlines += (vehicle.third_deadline,)
+        dates = suggestions(deadlines, datetime.now(UTC), self.zone(settings))
         return {"amount": amount.model_dump(mode="json"), "suggestions": [dt.isoformat() for dt in dates]}
 
     async def advance(self, verb, parsed, context, session, point, settings):

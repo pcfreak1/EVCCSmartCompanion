@@ -4,7 +4,7 @@ import re
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from math import isfinite
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
@@ -91,6 +91,15 @@ class Snapshot(BaseModel):
     currency: str | None = None
     grid_forecast: list[dict] = Field(default_factory=list)
     battery: list[dict] = Field(default_factory=list)
+
+
+class ChargingBackend(Protocol):
+    async def state(self) -> Snapshot: ...
+    async def plan(self, point: int) -> dict: ...
+    async def preview(self, point: int, kind: str, value: float, deadline: datetime) -> dict: ...
+    async def set_mode(self, point: int, mode: str): ...
+    async def set_plan(self, point: int, kind: str, vehicle: str | None, goal: float, deadline: datetime): ...
+    async def cancel_plan(self, point: int, kind: str, vehicle: str | None): ...
 
 
 def normalize(data: dict) -> Snapshot:

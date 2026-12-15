@@ -60,6 +60,7 @@ const newVehicleId = ref('')
 const newUserName = ref('')
 const newGroupName = ref('')
 const testTarget = ref('')
+const testFlowVehicle = ref('')
 const notificationTestKey = 'evccsc-notification-test'
 const notificationTest = ref<{ id: string; result: NotificationTestStatus | { status: 'unavailable' } }>()
 const notificationTestError = ref('')
@@ -353,9 +354,15 @@ async function refreshNotificationTest() {
   }
 }
 function testNotify(event: SubmitEvent) {
-  const interactive = event.submitter?.getAttribute('value') === 'interactive'
+  const test = event.submitter?.getAttribute('value')
   void run(async () => {
-    const result = await write<{ test_id?: string }>('test/notification', { target: testTarget.value.trim(), interactive })
+    const target = testTarget.value.trim()
+    if (test === 'charging-flow') {
+      const { sent } = await write<{ sent: boolean }>('test/charging-flow', { target, vehicle_id: testFlowVehicle.value || null })
+      notice.value = t(sent ? 'testFlowSent' : 'testFlowQueued')
+      return
+    }
+    const result = await write<{ test_id?: string }>('test/notification', { target, interactive: test === 'interactive' })
     if (result.test_id) {
       notificationTest.value = { id: result.test_id, result: { status: 'waiting' } }
       notificationTestError.value = ''
@@ -565,6 +572,11 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
                 <label>{{ t('loss') }}<input v-model.number="vehicle.loss_percent" type="number" step="0.1" min="0" max="50"></label>
                 <label>{{ t('preset1') }}<input v-model.number="vehicle.percentages[0]" type="number" step="0.1" min="0.1" max="100"></label>
                 <label>{{ t('preset2') }}<input v-model.number="vehicle.percentages[1]" type="number" step="0.1" min="0.1" max="100"></label>
+                <label>{{ t('preset3') }}
+                  <input :value="vehicle.third_percentage ?? ''" type="number" step="0.1" min="0.1" max="100"
+                    @input="vehicle.third_percentage = Number(($event.target as HTMLInputElement).value) || null">
+                  <small>{{ t('preset3Help') }}</small>
+                </label>
               </div>
               <div class="check-list">
                 <label><input v-model="vehicle.use_evcc_capacity" type="checkbox">{{ t('useEvcc') }}</label>
@@ -667,6 +679,14 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
               </div>
               <p v-if="notificationTestStatus" role="status">{{ notificationTestStatus }}</p>
               <p v-if="notificationTestError" role="alert">{{ notificationTestError }}</p>
+              <label>{{ t('testFlowVehicle') }}
+                <select v-model="testFlowVehicle">
+                  <option value="">{{ t('exampleVehicle') }}</option>
+                  <option v-for="(vehicle, id) in settings.vehicles" :key="id" :value="id">{{ vehicle.name }}</option>
+                </select>
+                <small>{{ t('testFlowHelp') }}</small>
+              </label>
+              <button type="submit" value="charging-flow" :disabled="busy">{{ t('testChargingFlow') }}</button>
             </form>
           </div>
 
@@ -690,7 +710,13 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
             <section v-for="(profile, id) in settings.vehicles" :key="id" class="panel form-panel">
               <h2>{{ profile.name }}</h2>
               <div class="field-grid"><label>{{ t('first') }}<input v-model="profile.deadlines[0]" type="time" required></label>
-                <label>{{ t('second') }}<input v-model="profile.deadlines[1]" type="time" required></label></div>
+                <label>{{ t('second') }}<input v-model="profile.deadlines[1]" type="time" required></label>
+                <label>{{ t('third') }}
+                  <input :value="profile.third_deadline ?? ''" type="time"
+                    @input="profile.third_deadline = ($event.target as HTMLInputElement).value || null">
+                  <small>{{ t('thirdDeadlineHelp') }}</small>
+                </label>
+              </div>
             </section>
           </template>
 

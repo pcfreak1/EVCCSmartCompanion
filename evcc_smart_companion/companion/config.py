@@ -63,7 +63,9 @@ class Vehicle(Routing):
     loss_percent: float = Field(0, ge=0, le=50)
     preferred_mode: Literal["solar", "smart", "direct"] = "solar"
     percentages: tuple[Percent, Percent] = (30, 60)
+    third_percentage: Percent | None = None
     deadlines: tuple[TimeText, TimeText] = ("07:00", "18:00")
+    third_deadline: TimeText | None = None
     energy_plans: bool = True
     soc_plans: bool = False
 

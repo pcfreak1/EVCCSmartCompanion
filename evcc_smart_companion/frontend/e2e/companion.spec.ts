@@ -260,3 +260,58 @@ test('plain and interactive notifications work with the charging flow paused', a
     expect((await request.put('/api/settings', { headers, data: previous })).ok()).toBe(true)
   }
 })
+
+test('the simulated mobile charging flow works without an EVCC connection', async ({ page, request }) => {
+  const { csrf } = await (await request.get('/api/bootstrap')).json()
+  const previous = await (await request.get('/api/settings')).json()
+  const headers = { 'x-csrf-token': csrf }
+  const fixture = { ...previous, enabled: false, connection: { ...previous.connection, url: '' } }
+  expect((await request.put('/api/settings', { headers, data: fixture })).ok()).toBe(true)
+
+  type Button = { title: string; action: string }
+  type Note = { title?: string; message: string; data?: { actions?: Button[]; tag?: string } }
+  const inbox = async (): Promise<Note[]> => (await (await request.get(PHONE + '/mock/notifications')).json()).mobile_app_bob ?? []
+  async function find(title: string): Promise<Note> {
+    let note: Note | undefined
+    await expect.poll(async () => {
+      note = (await inbox()).reverse().find(message => message.title === title)
+      return note?.title
+    }).toBe(title)
+    return note!
+  }
+  async function press(note: Note, label: string) {
+    const action = note.data?.actions?.find(button => button.title === label)?.action
+    expect(action).toMatch(/^EVCCSC_SIM_/)
+    const result = await request.post(PHONE + '/mock/mobile-action', { data: { action, user_id: 'bob' } })
+    expect((await result.json()).listeners).toBeGreaterThan(0)
+  }
+
+  try {
+    await page.goto('/#notifications')
+    await page.getByLabel('Mobiele notificatietargets').fill('notify.mobile_app_bob')
+    await page.getByRole('button', { name: 'Laadflow testen', exact: true }).click()
+    await expect(page.getByText('Testlaadflow gestart. Open de melding op je telefoon.')).toBeVisible()
+
+    const mode = await find('Test · Voorbeeldauto aangesloten')
+    await press(mode, 'Slimladen')
+    const amount = await find('Test · Voorbeeldauto · Slimladen')
+    expect(amount.data?.actions?.map(button => button.title)).toEqual(['+30%', '+60%', '+90%'])
+    await press(amount, '+30%')
+    const deadline = await find('Test · Voorbeeldauto · 30% bijladen')
+    expect(deadline.data?.actions?.map(button => button.title)).toEqual([
+      expect.stringContaining('07:00'), expect.stringContaining('12:00'), expect.stringContaining('18:00'),
+    ])
+    await press(deadline, deadline.data!.actions![1].title)
+    const confirmation = await find('Test · Laadplan ingesteld')
+    expect(confirmation.message).toContain('8.04 kWh aan de laadpaal')
+    expect(confirmation.message).toContain('12:00')
+    const messages = await inbox()
+    const cleared = messages.findIndex(note => note.message === 'clear_notification' && note.data?.tag === deadline.data?.tag)
+    expect(cleared).toBeGreaterThanOrEqual(0)
+    expect(cleared).toBeLessThan(messages.findIndex(note => note.title === confirmation.title))
+    await press(confirmation, 'Annuleren')
+    await find('Test · Laadplan geannuleerd')
+  } finally {
+    expect((await request.put('/api/settings', { headers, data: previous })).ok()).toBe(true)
+  }
+})

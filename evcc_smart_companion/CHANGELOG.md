@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 0.1.5
+
+- **Laadflow testen** stuurt de volledige laadflow naar een gekozen telefoon met een voorbeeldauto of een opgeslagen voertuigprofiel. De test gebruikt gesimuleerde EVCC-toestand en toont ook de bevestiging, wijziging en annulering.
+- Voeg in **Voertuigen** een derde bijlaadpercentage en in **Tijdprofielen** een derde eindtijd toe als je drie vaste keuzes wilt. Laat het derde veld leeg om handmatige invoer aan te bieden.
+- Companion vraagt Home Assistant eerst om de vorige melding te wissen en verstuurt daarna de vervolgstap of de bevestiging.
+
 ## 0.1.4
 
 - Bij elk voertuig zie je alleen de gekoppelde gebruikers. Voeg iemand toe via een keuzelijst of kies **Ontkoppelen** naast een naam.

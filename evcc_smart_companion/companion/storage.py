@@ -75,10 +75,12 @@ def identifier() -> str:
 
 
 class Store:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path | None):
         self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.engine = create_engine(URL.create("sqlite", database=str(path)))
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        database = str(path) if path is not None else ":memory:"
+        self.engine = create_engine(URL.create("sqlite", database=database))
 
         @event.listens_for(self.engine, "connect")
         def set_pragmas(connection, _):

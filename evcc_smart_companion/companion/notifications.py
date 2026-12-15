@@ -3,6 +3,9 @@ from zoneinfo import ZoneInfo
 
 from .config import Routing, Settings, User
 
+CHARGE_ACTION = "EVCCSC_"
+SIMULATION_ACTION = "EVCCSC_SIM_"
+
 TEXT = {
     "connected": ("{vehicle} aangesloten", "{vehicle} connected"),
     "how": ("Hoe wil je de auto opladen?", "How would you like to charge?"),
@@ -83,6 +86,8 @@ TEXT = {
     ),
     "interactive_test_a": ("Keuze A", "Choice A"),
     "interactive_test_b": ("Keuze B", "Choice B"),
+    "simulation_title": ("Test · {title}", "Test · {title}"),
+    "example_vehicle": ("Voorbeeldauto", "Example car"),
 }
 
 
@@ -155,8 +160,8 @@ def allowed_user(action: dict, user_id: str | None) -> bool:
     return None in identities
 
 
-def button(token: str, title: str, text_hint: str | None = None) -> dict:
-    result = {"action": f"EVCCSC_{token}", "title": title, "authenticationRequired": True}
+def button(token: str, title: str, text_hint: str | None = None, *, prefix: str = CHARGE_ACTION) -> dict:
+    result = {"action": f"{prefix}{token}", "title": title, "authenticationRequired": True}
     if text_hint:
         result.update(behavior="textInput", textInputButtonTitle=title, textInputPlaceholder=text_hint)
     return result

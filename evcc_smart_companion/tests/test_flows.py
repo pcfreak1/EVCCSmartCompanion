@@ -359,6 +359,47 @@ async def test_interactive_notification_answers_are_scoped_and_expire(stack, mon
     assert not stack.evcc.calls
 
 
+async def test_mobile_simulation_uses_saved_vehicle_presets_and_is_isolated(stack):
+    stack.settings.enabled = False
+    stack.evcc.offline = True
+    stack.settings.vehicles["dacia"].third_percentage = 90
+    stack.settings.vehicles["dacia"].third_deadline = "21:00"
+    target = "notify.mobile_app_alice"
+    assert await stack.runtime.simulate_mobile_flow(target, "dacia")
+    simulation = stack.runtime.simulation
+
+    async def press(title):
+        token = stack.find(title)
+        assert token.startswith("EVCCSC_SIM_")
+        event = {"data": {"action": token}, "context": {"user_id": "alice"}}
+        await stack.runtime.flow.answer(event, stack.settings)
+        await simulation.answer(event)
+
+    await press("Slimladen")
+    notes = stack.ha.notifications["mobile_app_alice"]
+    assert [action["title"] for action in notes[-1]["data"]["actions"]] == ["+30%", "+60%", "+90%"]
+    await press("+90%")
+    buttons = notes[-1]["data"]["actions"]
+    assert len(buttons) == 3
+    assert "21:00" in buttons[2]["title"]
+    deadline_tag = notes[-1]["data"]["tag"]
+    await press(buttons[2]["title"])
+    assert notes[-2] == {"message": "clear_notification", "data": {"tag": deadline_tag}}
+    assert notes[-1]["title"] == "Test · Laadplan ingesteld"
+    assert "90% bijladen" in notes[-1]["message"]
+    assert "24.12 kWh aan de laadpaal" in notes[-1]["message"]
+    await press("Wijzigen")
+    await press("+30%")
+    await press(notes[-1]["data"]["actions"][2]["title"])
+    assert notes[-1]["title"] == "Test · Laadplan gewijzigd"
+    assert "8.04 kWh aan de laadpaal" in notes[-1]["message"]
+    await press("Annuleren")
+    assert notes[-1]["title"] == "Test · Laadplan geannuleerd"
+    assert not stack.evcc.calls
+    assert not stack.runtime.store.dashboard()[0]
+    assert not stack.runtime.store.history()
+
+
 async def test_fastapi_ingress_admin_csrf_secret_and_validation(stack):
     runtime = stack.runtime
     runtime.dev = False

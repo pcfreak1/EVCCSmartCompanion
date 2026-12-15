@@ -3,6 +3,7 @@ export type Routing = { users: string[]; groups: string[] }
 export type Vehicle = Routing & {
   name: string; icon: string; capacity_kwh: number | null; use_evcc_capacity: boolean;
   loss_percent: number; preferred_mode: "solar" | "smart" | "direct"; percentages: [number, number]; deadlines: [string, string];
+  third_percentage: number | null; third_deadline: string | null;
   energy_plans: boolean; soc_plans: boolean;
 }
 export type User = {
@@ -76,7 +77,8 @@ export async function api<T>(path: string, csrf = '', method = 'GET', body?: unk
 export function newVehicle(name: string): Vehicle {
   return {
     name, icon: '🚘', use_evcc_capacity: true, capacity_kwh: null, loss_percent: 0, preferred_mode: 'solar',
-    percentages: [30, 60], deadlines: ['07:00', '18:00'], energy_plans: true, soc_plans: false,
+    percentages: [30, 60], deadlines: ['07:00', '18:00'], third_percentage: null, third_deadline: null,
+    energy_plans: true, soc_plans: false,
     users: [], groups: [],
   }
 }

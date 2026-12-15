@@ -10,8 +10,11 @@ from websockets.exceptions import WebSocketException
 
 from .config import Connection, Settings
 from .flow import Flow
-from .integrations import EVCC, HomeAssistant, IntegrationError
+from .integrations import EVCC, HomeAssistant, IntegrationError, object_value
+from .mobile_simulation import MobileSimulation
 from .notification_tests import NotificationTests
+from .notifications import SIMULATION_ACTION
+from .planning import InputError
 from .storage import Store, sessions
 from .supervisor import DetectedEVCC, discover_evcc
 
@@ -24,6 +27,8 @@ class Runtime:
         self.store = Store(path)
         self.store.recover()
         self.lock = asyncio.Lock()
+        self.simulation_lock = asyncio.Lock()
+        self.simulation: MobileSimulation | None = None
         self.wake = asyncio.Event()
         self.supervisor_token = os.getenv("SUPERVISOR_TOKEN", "")
         self.dev = os.getenv("EVCCSC_DEV") == "1" and not self.supervisor_token
@@ -65,6 +70,9 @@ class Runtime:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if self.simulation:
+            self.simulation.close()
+            self.simulation = None
         await self.evcc.close()
         await self.ha.close()
         self.store.close()
@@ -128,6 +136,32 @@ class Runtime:
         finally:
             await adapter.close()
 
+    async def simulate_mobile_flow(self, target: str, vehicle_id: str | None) -> bool:
+        async with self.simulation_lock:
+            if not self.ha_ws:
+                raise IntegrationError("ha_events_unavailable")
+            vehicle = self.settings.vehicles.get(vehicle_id) if vehicle_id else None
+            if vehicle_id and vehicle is None:
+                raise InputError("simulation_vehicle_unknown")
+            reported = (
+                self.flow.snapshot.vehicles.get(vehicle_id) if self.flow.snapshot and vehicle_id else None
+            )
+            if self.simulation:
+                await self.simulation.clear()
+                self.simulation.close()
+                self.simulation = None
+            self.simulation = MobileSimulation(
+                self.ha,
+                self.settings,
+                self.flow.ha_timezone,
+                target,
+                vehicle,
+                reported.capacity_kwh
+                if reported and reported.capacity_kwh and reported.capacity_kwh > 0
+                else None,
+            )
+            return await self.simulation.start()
+
     async def poll_once(self):
         if monotonic() >= self.next_ha_check:
             try:
@@ -164,6 +198,9 @@ class Runtime:
             self.wake.clear()
             async with self.lock:
                 online = await self.poll_once()
+            async with self.simulation_lock:
+                if self.simulation:
+                    await self.simulation.dispatch(self.ha_ws)
             if online or not self.settings.connection.url:
                 backoff = 1
             else:
@@ -205,6 +242,12 @@ class Runtime:
                 async for message in self.ha.mobile_events(self.ha_ready):
                     delay = 1
                     if self.notification_tests.answer(message):
+                        continue
+                    action = object_value(message.get("data")).get("action")
+                    if isinstance(action, str) and action.startswith(SIMULATION_ACTION):
+                        async with self.simulation_lock:
+                            if self.simulation:
+                                await self.simulation.answer(message)
                         continue
                     async with self.lock:
                         await self.flow.answer(message, self.settings)

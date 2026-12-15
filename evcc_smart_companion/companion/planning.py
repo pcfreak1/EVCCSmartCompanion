@@ -124,14 +124,13 @@ def parse_deadline(text: str, now: datetime, zone: ZoneInfo) -> datetime:
     return result.replace(microsecond=0)
 
 
-def suggestions(clocks: tuple[str, str], now: datetime, zone: ZoneInfo) -> list[datetime]:
+def suggestions(clocks: tuple[str, ...], now: datetime, zone: ZoneInfo) -> list[datetime]:
     tomorrow = now.astimezone(zone).date() + timedelta(days=1)
     result = []
-    for index, clock in enumerate(clocks):
-        day = tomorrow + timedelta(days=index if clocks[0] == clocks[1] else 0)
+    for clock in clocks:
         for days in range(3):
             try:
-                candidate = wall_time(day + timedelta(days=days), time.fromisoformat(clock), zone)
+                candidate = wall_time(tomorrow + timedelta(days=days), time.fromisoformat(clock), zone)
             except InputError:
                 continue
             if candidate not in result:
