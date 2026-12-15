@@ -13,6 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .config import Connection
+from .homeassistant_directory import mobile_links
 
 
 class IntegrationError(RuntimeError):
@@ -380,21 +381,39 @@ class HomeAssistant:
         if json.loads(await ws.recv()).get("type") != "auth_ok":
             raise IntegrationError("ha_auth")
 
-    async def users(self) -> list:
+    async def _read_websocket(self, command: str, error: str):
         try:
-            async with asyncio.timeout(6):
-                async with connect(self.ws_url, open_timeout=4, close_timeout=1, proxy=None) as ws:
+            async with asyncio.timeout(8):
+                async with connect(
+                    self.ws_url, open_timeout=4, close_timeout=1, proxy=None, max_size=8 * 2**20
+                ) as ws:
                     await self._auth(ws)
-                    await ws.send(json.dumps({"type": "config/auth/list", "id": 1}))
+                    await ws.send(json.dumps({"type": command, "id": 1}))
                     result = object_value(json.loads(await ws.recv()))
                     if result.get("id") != 1 or result.get("success") is not True:
-                        raise IntegrationError("ha_users_unavailable")
-                    users = result.get("result")
-                    if not isinstance(users, list):
-                        raise IntegrationError("ha_users_unavailable")
-                    return [user for user in users if isinstance(user, dict)]
+                        raise IntegrationError(error)
+                    return result.get("result")
         except (OSError, ValueError, TimeoutError, WebSocketException):
-            raise IntegrationError("ha_users_unavailable") from None
+            raise IntegrationError(error) from None
+
+    async def users(self) -> list:
+        users = await self._read_websocket("config/auth/list", "ha_users_unavailable")
+        if not isinstance(users, list):
+            raise IntegrationError("ha_users_unavailable")
+        return [user for user in users if isinstance(user, dict)]
+
+    async def mobile_users(self, targets: list[str]) -> dict[str, list[str]]:
+        if not targets:
+            return {}
+        error = "ha_mobile_links_unavailable"
+        persons, entities, devices = await asyncio.gather(
+            self._read_websocket("person/list", error),
+            self._read_websocket("config/entity_registry/list", error),
+            self._read_websocket("config/device_registry/list", error),
+        )
+        if not isinstance(persons, dict) or not isinstance(entities, list) or not isinstance(devices, list):
+            raise IntegrationError(error)
+        return mobile_links(persons, entities, devices, targets)
 
     async def mobile_events(self, ready: Callable[[bool], None]) -> AsyncIterator[dict]:
         async with connect(self.ws_url, open_timeout=5, close_timeout=1, proxy=None) as ws:

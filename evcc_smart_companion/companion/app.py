@@ -206,10 +206,22 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
         targets, accounts = await asyncio.gather(
             current.ha.targets(), current.account_directory(fresh=True), return_exceptions=True
         )
+        links: dict[str, list[str]] = {}
+        links_available = False
+        if isinstance(targets, list) and isinstance(accounts, list):
+            try:
+                links = await current.ha.mobile_users(targets)
+                links_available = True
+            except IntegrationError:
+                pass
         return {
             "targets": targets if isinstance(targets, list) else [],
             "users": [
-                {"id": user["id"], "name": user.get("name") or user.get("username") or user["id"]}
+                {
+                    "id": user["id"],
+                    "name": user.get("name") or user.get("username") or user["id"],
+                    "targets": links.get(user["id"], []),
+                }
                 for user in accounts
                 if user.get("is_active")
                 and not user.get("system_generated")
@@ -219,6 +231,7 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
             else [],
             "users_available": isinstance(accounts, list),
             "targets_available": isinstance(targets, list),
+            "links_available": links_available,
         }
 
     @app.get("/api/entities")

@@ -71,6 +71,7 @@ class Vehicle(Routing):
 class Loadpoint(Routing):
     name: Label
     enabled: bool = True
+    hidden: bool = False
 
 
 class User(Model):

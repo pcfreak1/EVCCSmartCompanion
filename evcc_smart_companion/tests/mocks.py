@@ -213,6 +213,19 @@ class MockHA:
             },
             {"id": "bob", "name": "Bob", "is_active": True, "is_owner": False, "group_ids": ["system-users"]},
         ]
+        self.persons = {
+            "storage": [
+                {"user_id": "alice", "device_trackers": ["device_tracker.alice_phone"]},
+                {"user_id": "bob", "device_trackers": ["device_tracker.bob_phone"]},
+            ],
+            "config": [],
+        }
+        self.mobile_devices = [{"id": user["id"], "name": user["name"]} for user in self.users]
+        self.mobile_entities = [
+            {"platform": "mobile_app", "entity_id": entity_id, "device_id": device}
+            for device in ("alice", "bob")
+            for entity_id in (f"device_tracker.{device}_phone", f"notify.{device}_phone")
+        ]
         self.app.get("/api/config")(self.config)
         self.app.get("/api/services")(self.services)
         self.app.get("/api/states")(self.states)
@@ -284,8 +297,16 @@ class MockHA:
         await socket.send_json({"type": "auth_ok"})
         message = await socket.receive_json()
         key = message["id"]
-        if message["type"] == "config/auth/list":
-            await socket.send_json({"id": key, "type": "result", "success": True, "result": self.users})
+        directory = {
+            "config/auth/list": self.users,
+            "person/list": self.persons,
+            "config/device_registry/list": self.mobile_devices,
+            "config/entity_registry/list": self.mobile_entities,
+        }
+        if message["type"] in directory:
+            await socket.send_json(
+                {"id": key, "type": "result", "success": True, "result": directory[message["type"]]}
+            )
             return
         if message["type"] != "subscribe_events" or message["event_type"] != "mobile_app_notification_action":
             await socket.send_json({"id": key, "type": "result", "success": False})

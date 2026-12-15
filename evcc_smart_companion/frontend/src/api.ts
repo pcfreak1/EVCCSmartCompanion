@@ -10,7 +10,7 @@ export type User = {
   quiet_from: string | null; quiet_until: string | null; actions: string[];
 }
 export type Group = { name: string; users: string[]; targets: string[] }
-export type Loadpoint = Routing & { name: string; enabled: boolean }
+export type Loadpoint = Routing & { name: string; enabled: boolean; hidden: boolean }
 export type Connection = { url: string; browser_url: string; auth: 'none' | 'api_key' | 'password'; secret: string }
 export type DetectedEVCC = {
   slug: string; name: string; status: 'available' | 'auth_required' | 'unreachable' | 'stopped';
@@ -41,7 +41,11 @@ export type Dashboard = {
   snapshot: Snapshot | null; sessions: Array<{ session_id: string; loadpoint_id: number; identified: boolean }>;
   notifications: Array<{ id: string; session_id: string; stage: string; expires: number; sent: number }>; history: History[];
 }
-export type Directory = { targets: string[]; users: Array<{ name: string; id: string }>; users_available: boolean; targets_available: boolean }
+export type DirectoryUser = { name: string; id: string; targets: string[] }
+export type Directory = {
+  targets: string[]; users: DirectoryUser[]; users_available: boolean; targets_available: boolean;
+  links_available: boolean;
+}
 
 export class ApiError extends Error {
   fields: string[]

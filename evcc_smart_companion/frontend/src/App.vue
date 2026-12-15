@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Activity, ArrowRight, Bell, CarFront, Check, ChevronRight, CircleAlert, Clock3, Database, FlaskConical, Gauge, History as HistoryIcon, LayoutDashboard, Menu, Moon, Network, PlugZap, Settings as SettingsIcon, Sun, Users, Workflow, X, Zap } from 'lucide-vue-next'
 import { api, ApiError, newVehicle, numberOrDash, parseList } from './api'
-import type { Connection, Dashboard, DetectedEVCC, Directory, History, Language, Settings, Snapshot } from './api'
+import type { Connection, Dashboard, DetectedEVCC, Directory, DirectoryUser, History, Language, Point, Settings, Snapshot, User } from './api'
 import { translate } from './i18n'
 import RoutingFields from './RoutingFields.vue'
 
@@ -32,6 +32,14 @@ watch(lang, (value) => {
 const settings = ref<Settings>()
 const dashboard = ref<Dashboard>()
 const directory = ref<Directory>()
+const loadingDirectory = ref(false)
+const directoryError = ref('')
+const unlinkedTargets = computed(() => {
+  const found = directory.value
+  if (!found) return []
+  const linked = new Set(found.users.flatMap(user => user.targets))
+  return found.targets.filter(target => !linked.has(target))
+})
 const history = ref<History[]>([])
 const traces = ref<Array<{ system: string; method: string; operation: string; status: number | null }>>([])
 type Entity = { entity_id: string; state: string; attributes: Record<string, unknown>; last_updated: string }
@@ -65,8 +73,9 @@ const calculation = ref<Calculation>()
 const simulation = ref<unknown>()
 let poll: number | undefined
 const points = computed(() => Object.values(dashboard.value?.snapshot?.loadpoints ?? {}))
+const visiblePoints = computed(() => points.value.filter(point => !settings.value?.loadpoints[point.id]?.hidden))
 const available = computed(() => dashboard.value?.snapshot?.vehicles ?? {})
-const plans = computed(() => points.value.filter(point => {
+const plans = computed(() => visiblePoints.value.filter(point => {
   const vehicle = point.vehicle_id ? available.value[point.vehicle_id] : null
   return Boolean(point.effective_plan_time || point.plan_time || vehicle?.plan_time)
 }))
@@ -157,10 +166,12 @@ async function run(operation: () => Promise<void>) {
   catch (reason) { error.value = message(reason) }
   finally { busy.value = false }
 }
-async function storeSettings(connection?: Connection) {
+async function storeSettings(connection?: Connection, users?: Settings['users']) {
   if (!settings.value) return
-  await write('settings', connection ? { ...settings.value, connection } : settings.value, 'PUT')
+  const updated = { ...settings.value, connection: connection ?? settings.value.connection, users: users ?? settings.value.users }
+  await write('settings', updated, 'PUT')
   if (connection) settings.value.connection = connection
+  if (users) settings.value.users = users
   settings.value.connection.secret = ''
   lang.value = settings.value.language
   notice.value = t('saved')
@@ -230,19 +241,34 @@ function importProfiles() {
     for (const [id, vehicle] of Object.entries(result.snapshot.vehicles)) {
       settings.value.vehicles[id] ??= newVehicle(vehicle.name)
     }
-    for (const [id, point] of Object.entries(result.snapshot.loadpoints)) {
-      settings.value.loadpoints[id] ??= { name: point.name, enabled: true, users: [], groups: [] }
-    }
+    addLoadpointProfiles(Object.values(result.snapshot.loadpoints))
     await storeSettings()
     notice.value = t('imported')
   })
 }
-function fetchDirectory() {
-  void run(async () => {
-    directory.value = await read<Directory>('directory')
-    if (!directory.value.targets_available || !directory.value.users_available) notice.value = t('directoryPartial')
-  })
+function addLoadpointProfiles(observed: Point[]) {
+  const config = settings.value
+  if (!config) return
+  for (const point of observed) {
+    config.loadpoints[point.id] ??= { name: point.name, hidden: false, enabled: true, users: [], groups: [] }
+  }
 }
+watch([page, points, () => Boolean(settings.value)], ([currentPage, observed]) => {
+  if (currentPage === 'loadpoints') addLoadpointProfiles(observed)
+})
+async function fetchDirectory() {
+  if (loadingDirectory.value) return
+  loadingDirectory.value = true
+  directoryError.value = ''
+  try {
+    directory.value = await read<Directory>('directory')
+    if (page.value === 'notifications' && !directory.value.targets_available) notice.value = t('directoryPartial')
+  } catch (reason) { directoryError.value = message(reason) }
+  finally { loadingDirectory.value = false }
+}
+watch([page, () => Boolean(settings.value)], ([currentPage, loaded]) => {
+  if (currentPage === 'users' && loaded && !directory.value) void fetchDirectory()
+})
 function createVehicle() {
   const id = newVehicleId.value.trim()
   if (!settings.value) return
@@ -251,11 +277,32 @@ function createVehicle() {
   newVehicleId.value = ''
 }
 const createId = () => Array.from(crypto.getRandomValues(new Uint32Array(2)), part => part.toString(36)).join('-')
+function newUser(name: string): User {
+  return { name, ha_user_id: null, language: lang.value, enabled: true,
+    targets: [], quiet_from: null, quiet_until: null, actions: ['solar', 'direct', 'plan', 'cancel'] }
+}
 function createUser() {
   if (!settings.value || !newUserName.value.trim()) return
-  settings.value.users[createId()] = { name: newUserName.value.trim(), ha_user_id: null, language: lang.value,
-    enabled: true, targets: [], quiet_from: null, quiet_until: null, actions: ['solar', 'direct', 'plan', 'cancel'] }
+  settings.value.users[createId()] = newUser(newUserName.value.trim())
   newUserName.value = ''
+}
+function linkedProfile(account: DirectoryUser) {
+  return Object.values(settings.value?.users ?? {}).find(user => user.ha_user_id === account.id)
+}
+function canAddLinkedPhones(account: DirectoryUser) {
+  const profile = linkedProfile(account)
+  return !!profile && account.targets.some(target => !profile.targets.includes(target))
+}
+function addDirectoryAccount(account: DirectoryUser) {
+  void run(async () => {
+    const config = settings.value
+    if (!config) return
+    const entry = Object.entries(config.users).find(([, user]) => user.ha_user_id === account.id)
+    const id = entry?.[0] ?? createId()
+    const profile = entry?.[1] ?? { ...newUser(account.name.slice(0, 100)), ha_user_id: account.id }
+    const targets = [...new Set([...profile.targets, ...account.targets])]
+    await storeSettings(undefined, { ...config.users, [id]: { ...profile, targets } })
+  })
 }
 function createGroup() {
   if (!settings.value || !newGroupName.value.trim()) return
@@ -380,15 +427,15 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
               </section>
             </div>
             <div class="metrics">
-              <section class="panel metric"><CarFront :size="20" /><strong>{{ points.filter(point => point.connected).length }}</strong><span>{{ t('connectedCars') }}</span></section>
+              <section class="panel metric"><CarFront :size="20" /><strong>{{ visiblePoints.filter(point => point.connected).length }}</strong><span>{{ t('connectedCars') }}</span></section>
               <section class="panel metric"><Clock3 :size="20" /><strong>{{ plans.length }}</strong><span>{{ t('activePlans') }}</span></section>
               <section class="panel metric"><Bell :size="20" /><strong>{{ dashboard?.notifications.length ?? 0 }}</strong><span>{{ t('pending') }}</span></section>
             </div>
             <div class="dashboard-grid">
               <section class="panel">
                 <div class="panel-head"><h2><PlugZap :size="19" />{{ t('loadpoints') }}</h2><a href="#loadpoints" @click.prevent="navigate('loadpoints')">{{ t('loadpoints') }}<ChevronRight :size="15" /></a></div>
-                <p v-if="!points.length" class="empty-note">{{ settings.connection.url ? t('noSnapshot') : t('noPoints') }}</p>
-                <div v-for="point in points" :key="point.id" class="point-row">
+                <p v-if="!visiblePoints.length" class="empty-note">{{ points.length ? t('noVisiblePoints') : settings.connection.url ? t('noSnapshot') : t('noPoints') }}</p>
+                <div v-for="point in visiblePoints" :key="point.id" class="point-row">
                   <div class="point-icon"><CarFront :size="23" /></div>
                   <div class="point-name">
                     <strong>{{ settings.loadpoints[point.id]?.name ?? point.name }}</strong>
@@ -493,15 +540,41 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
             <section v-for="(point, id) in settings.loadpoints" :key="id" class="panel form-panel">
               <div class="section-title"><h2>{{ point.name }}</h2><small>#{{ id }}</small></div>
               <label>{{ t('name') }}<input v-model="point.name" maxlength="100"></label>
+              <label class="check"><input v-model="point.hidden" type="checkbox">{{ t('hidePoint') }}</label>
               <label class="check"><input v-model="point.enabled" type="checkbox">{{ t('automatePoint') }}</label>
               <RoutingFields :routing="point" :users="settings.users" :groups="settings.groups" :t="t" />
             </section>
           </template>
 
           <template v-else-if="page === 'users'">
-            <div class="toolbar action-bar"><button :disabled="busy" @click="fetchDirectory">{{ t('loadDirectory') }}</button>
+            <div class="toolbar action-bar"><button :disabled="loadingDirectory" @click="fetchDirectory">{{ t('loadDirectory') }}</button>
               <form class="toolbar" @submit.prevent="createUser"><input v-model="newUserName" :aria-label="t('name')" required maxlength="100"><button>{{ t('addUser') }}</button></form>
             </div>
+            <p v-if="loadingDirectory" role="status">{{ t('loadingDirectory') }}</p>
+            <p v-if="directoryError" role="alert">{{ directoryError }}</p>
+            <section v-if="directory" class="panel form-panel" aria-labelledby="ha-directory-heading">
+              <h2 id="ha-directory-heading">{{ t('haDirectory') }}</h2>
+              <p v-if="!directory.users_available || !directory.targets_available || !directory.links_available">
+                {{ t('directoryPartial') }}
+              </p>
+              <p v-if="directory.users_available && !directory.users.length">{{ t('noHaUsers') }}</p>
+              <ul v-if="directory.users.length" class="discovery">
+                <li v-for="account in directory.users" :key="account.id">
+                  <div>
+                    <strong>{{ account.name }}</strong>
+                    <p v-for="target in account.targets" :key="target"><code>{{ target }}</code></p>
+                    <p v-if="directory.links_available && !account.targets.length">{{ t('noLinkedPhone') }}</p>
+                  </div>
+                  <button v-if="!linkedProfile(account)" :disabled="busy" @click="addDirectoryAccount(account)">{{ t('addUser') }}</button>
+                  <button v-else-if="canAddLinkedPhones(account)" :disabled="busy" @click="addDirectoryAccount(account)">{{ t('addLinkedPhones') }}</button>
+                  <span v-else>{{ t('profileAdded') }}</span>
+                </li>
+              </ul>
+              <template v-if="unlinkedTargets.length">
+                <h3>{{ t('unlinkedPhones') }}</h3>
+                <ul><li v-for="target in unlinkedTargets" :key="target"><code>{{ target }}</code></li></ul>
+              </template>
+            </section>
             <p v-if="!Object.keys(settings.users).length" class="panel empty-note">{{ t('noProfiles') }}</p>
             <section v-for="(user, id) in settings.users" :key="id" class="panel form-panel">
               <h2>{{ user.name }}</h2>
@@ -540,7 +613,8 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
             </section>
             <form class="panel form-panel" @submit.prevent="testNotify">
               <h2>{{ t('testPhone') }}</h2>
-              <button type="button" :disabled="busy" @click="fetchDirectory">{{ t('loadDirectory') }}</button>
+              <button type="button" :disabled="loadingDirectory" @click="fetchDirectory">{{ t('loadDirectory') }}</button>
+              <p v-if="directoryError" role="alert">{{ directoryError }}</p>
               <label>{{ t('phoneTargets') }}<input v-model="testTarget" list="phone-targets" required placeholder="notify.mobile_app_…"></label>
               <datalist id="phone-targets"><option v-for="target in liveTargets" :key="target">{{ target }}</option></datalist>
               <button :disabled="busy">{{ t('setupTest') }}</button>

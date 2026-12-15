@@ -125,3 +125,61 @@ test('offers local EVCC add-on discovery and connects after confirmation', async
   const saved = await request.get('/api/settings')
   expect((await saved.json()).connection).toMatchObject({ url, auth: 'none', secret: '' })
 })
+
+test('discovers and imports a Home Assistant user with the linked phone', async ({ page, request }) => {
+  const previous = await (await request.get('/api/settings')).json()
+  await page.route('**/api/settings', async route => {
+    if (route.request().method() !== 'GET') return await route.continue()
+    return await route.fulfill({ json: { ...previous, users: {} } })
+  })
+
+  await page.goto('/#users')
+  const directory = page.getByRole('region', { name: 'Home Assistant-gebruikers' })
+  const alice = directory.getByRole('listitem').filter({ hasText: 'Alice' })
+  const bob = directory.getByRole('listitem').filter({ hasText: 'Bob' })
+  await expect(alice).toContainText('notify.mobile_app_alice')
+  await expect(bob).toContainText('notify.mobile_app_bob')
+  await alice.getByRole('button', { name: 'Gebruiker toevoegen' }).click()
+  await expect(alice).toContainText('Toegevoegd')
+  const saved = await (await request.get('/api/settings')).json()
+  expect(Object.values(saved.users)).toMatchObject([
+    { name: 'Alice', ha_user_id: 'alice', targets: ['notify.mobile_app_alice'] },
+  ])
+})
+
+test('hiding a load point persists and excludes it from dashboard totals', async ({ page, request }) => {
+  const previous = await (await request.get('/api/settings')).json()
+  delete previous.loadpoints['2']
+  await page.route('**/api/settings', async route => {
+    if (route.request().method() !== 'GET') return await route.continue()
+    return await route.fulfill({ json: previous })
+  }, { times: 1 })
+  const dashboardRows = page.locator('.point-row')
+  const connected = page.locator('.metric').filter({ hasText: 'Voertuigen aangesloten' }).locator('strong')
+  await page.goto('/')
+  await expect(dashboardRows).toHaveCount(2)
+  await expect(connected).toHaveText('2')
+
+  await page.getByRole('link', { name: 'Laadpunten', exact: true }).first().click()
+  const garage = page.locator('section.form-panel').filter({
+    has: page.getByRole('heading', { name: 'Garage', exact: true }),
+  })
+  const hidden = garage.getByRole('checkbox', { name: 'Verbergen op het dashboard en uitsluiten van tellingen' })
+  await hidden.check()
+  await page.getByRole('button', { name: 'Opslaan', exact: true }).click()
+  await expect(page.getByText('Instellingen opgeslagen.', { exact: true })).toBeVisible()
+  await page.goto('/#dashboard')
+  await expect(dashboardRows).toHaveCount(1)
+  await expect(dashboardRows.first()).toContainText('Oprit')
+  await expect(connected).toHaveText('1')
+
+  await page.goto('/#loadpoints')
+  await page.reload()
+  await expect(hidden).toBeChecked()
+  await hidden.uncheck()
+  await page.getByRole('button', { name: 'Opslaan', exact: true }).click()
+  await expect(page.getByText('Instellingen opgeslagen.', { exact: true })).toBeVisible()
+  await page.goto('/#dashboard')
+  await expect(dashboardRows).toHaveCount(2)
+  await expect(connected).toHaveText('2')
+})

@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.1.3
+
+- **Gebruikers** toont Home Assistant-gebruikers en hun gekoppelde telefoons. Je kunt beide overnemen voor de notificatieroutering of een telefoon handmatig toevoegen.
+- **Laadpunten** heeft een instelling om bijvoorbeeld boilers en warmtepompen te verbergen. Verborgen laadpunten tellen niet mee bij aangesloten voertuigen en actieve plannen op het dashboard.
+
 ## 0.1.2
 
 - De installatiehulp zoekt automatisch naar de EVCC-add-on. Met **Automatisch verbinden** test en bewaart de app het gevonden adres.
