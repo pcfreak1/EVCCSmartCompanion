@@ -101,3 +101,27 @@ test('loading, empty, partial data and permission states are explicit', async ({
   await expect(page.getByRole('heading', { name: 'Toegang geweigerd' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Opnieuw proberen' })).toBeVisible()
 })
+
+test('offers local EVCC add-on discovery and connects after confirmation', async ({ page, request }) => {
+  const url = 'http://localhost:7070'
+  await page.route('**/api/settings', async route => {
+    if (route.request().method() !== 'GET') return await route.continue()
+    const response = await route.fetch()
+    const settings = await response.json()
+    settings.connection = { url: '', auth: 'none', secret: '', browser_url: '' }
+    return await route.fulfill({ json: settings })
+  })
+  await page.route('**/api/discover', route => route.fulfill({ json: [{
+    slug: '49686a9f_evcc', name: 'EVCC', status: 'available', url, version: '0.321.0', writable: true,
+  }] }))
+
+  const discovery = page.waitForRequest('**/api/discover')
+  await page.goto('/#connections')
+  await discovery
+  await expect(page.getByLabel('EVCC-server-URL')).toHaveValue('')
+  await expect(page.getByRole('heading', { name: 'Handmatige verbinding' })).toBeVisible()
+  await page.getByRole('button', { name: 'Automatisch verbinden' }).click()
+  await expect(page.getByText('Verbonden met de EVCC-add-on.')).toBeVisible()
+  const saved = await request.get('/api/settings')
+  expect((await saved.json()).connection).toMatchObject({ url, auth: 'none', secret: '' })
+})

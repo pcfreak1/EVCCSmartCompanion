@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Activity, ArrowRight, Bell, CarFront, Check, ChevronRight, CircleAlert, Clock3, Database, FlaskConical, Gauge, History as HistoryIcon, LayoutDashboard, Menu, Moon, Network, PlugZap, Settings as SettingsIcon, Sun, Users, Workflow, X, Zap } from 'lucide-vue-next'
 import { api, ApiError, newVehicle, numberOrDash, parseList } from './api'
-import type { Dashboard, Directory, History, Language, Settings, Snapshot } from './api'
+import type { Connection, Dashboard, DetectedEVCC, Directory, History, Language, Settings, Snapshot } from './api'
 import { translate } from './i18n'
 import RoutingFields from './RoutingFields.vue'
 
@@ -51,7 +51,9 @@ const newVehicleId = ref('')
 const newUserName = ref('')
 const newGroupName = ref('')
 const testTarget = ref('')
-const discovery = ref<Array<{ url: string; version?: string }>>([])
+const discovery = ref<DetectedEVCC[]>()
+const discovering = ref(false)
+const discoveryError = ref('')
 const evccProbe = ref('')
 const haProbe = ref('')
 const inputs = ref({ vehicle_id: '', loadpoint_id: '', amount: '30', deadline: '' })
@@ -155,9 +157,10 @@ async function run(operation: () => Promise<void>) {
   catch (reason) { error.value = message(reason) }
   finally { busy.value = false }
 }
-async function storeSettings() {
+async function storeSettings(connection?: Connection) {
   if (!settings.value) return
-  await write('settings', settings.value, 'PUT')
+  await write('settings', connection ? { ...settings.value, connection } : settings.value, 'PUT')
+  if (connection) settings.value.connection = connection
   settings.value.connection.secret = ''
   lang.value = settings.value.language
   notice.value = t('saved')
@@ -192,11 +195,33 @@ function testHa() {
     await refreshDashboard()
   })
 }
-function discover() {
+async function discover() {
+  if (discovering.value) return
+  discovering.value = true
+  discoveryError.value = ''
+  try { discovery.value = await write<DetectedEVCC[]>('discover') }
+  catch (reason) { discoveryError.value = message(reason) }
+  finally { discovering.value = false }
+}
+watch([page, () => Boolean(settings.value)], ([currentPage, loaded]) => {
+  if (currentPage === 'connections' && loaded && !discovery.value && !discoveryError.value) void discover()
+})
+function connectDetected(item: DetectedEVCC) {
   void run(async () => {
-    discovery.value = await write<typeof discovery.value>('discover')
-    if (!discovery.value.length) notice.value = t('discoveryEmpty')
+    if (!settings.value || !item.url || item.status !== 'available') return
+    const connection: Connection = { ...settings.value.connection, url: item.url, auth: 'none', secret: '' }
+    const result = await write<{ snapshot: Snapshot }>('test/evcc', { connection })
+    await storeSettings(connection)
+    evccProbe.value = [result.snapshot.version ?? 'EVCC', t(result.snapshot.writable ? 'online' : 'read_only')].join(' · ')
+    notice.value = t('autoConnected')
   })
+}
+function useDetectedAddress(item: DetectedEVCC) {
+  if (!settings.value || !item.url) return
+  const connection = settings.value.connection
+  if (connection.url !== item.url) connection.secret = ''
+  connection.url = item.url
+  if (connection.auth === 'none') connection.auth = 'password'
 }
 function importProfiles() {
   void run(async () => {
@@ -400,15 +425,31 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
             </section>
             <form class="panel form-panel" @submit.prevent="testEvcc">
               <h2><Zap :size="20" />EVCC</h2>
+              <div class="toolbar">
+                <button type="button" :disabled="discovering" @click="discover">{{ t('discover') }}</button>
+                <small v-if="discovering" role="status">{{ t('discovering') }}</small>
+              </div>
+              <p v-if="discoveryError" role="alert">{{ discoveryError }}</p>
+              <p v-else-if="!discovering && discovery?.length === 0" role="status">{{ t('discoveryEmpty') }}</p>
+              <ul v-if="discovery?.length" class="discovery">
+                <li v-for="item in discovery" :key="item.slug">
+                  <div>
+                    <strong>{{ item.name }}<span v-if="item.version"> · {{ item.version }}</span></strong>
+                    <p>{{ t('addon_' + item.status) }}<span v-if="item.writable === false"> · {{ t('read_only') }}</span></p>
+                  </div>
+                  <button v-if="item.status === 'available'" class="primary" type="button" :disabled="busy" @click="connectDetected(item)">{{ t('autoConnect') }}</button>
+                  <button v-else-if="item.status === 'auth_required'" type="button" :disabled="busy" @click="useDetectedAddress(item)">{{ t('useAddress') }}</button>
+                </li>
+              </ul>
+              <h3>{{ t('manualConnection') }}</h3>
               <label>{{ t('connection_url') }}<input v-model="settings.connection.url" type="url" required placeholder="http://evcc.local:7070"></label>
               <label>{{ t('browser_url') }}<input v-model="settings.connection.browser_url" type="url"></label>
               <label>{{ t('authentication') }}<select v-model="settings.connection.auth"><option v-for="kind in ['none', 'api_key', 'password']" :key="kind" :value="kind">{{ t('auth_' + kind) }}</option></select></label>
               <label v-if="settings.connection.auth !== 'none'">{{ t('auth_' + settings.connection.auth) }}
                 <input v-model="settings.connection.secret" type="password" autocomplete="new-password"><small>{{ t('secretKeep') }}</small>
               </label>
-              <div class="toolbar"><button :disabled="busy" type="submit">{{ t('test') }}</button><button type="button" :disabled="busy" @click="discover">{{ t('discover') }}</button></div>
+              <button :disabled="busy" type="submit">{{ t('test') }}</button>
               <p v-if="evccProbe" role="status">{{ evccProbe }}</p>
-              <ul v-if="discovery.length" class="discovery"><li v-for="item in discovery" :key="item.url"><button type="button" @click="settings.connection.url = item.url">{{ item.url }} {{ item.version ?? '' }}</button></li></ul>
             </form>
           </div>
 

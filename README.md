@@ -2,7 +2,7 @@
 
 Een lokale Home Assistant App voor laadplannen via interactieve meldingen. Zodra EVCC een voertuig herkent, kunnen ingestelde ontvangers op hun telefoon kiezen voor zonneladen, slimladen of direct laden. Bij slimladen kan de gebruiker een percentage bijladen, kWh invoeren of, voor een geschikt voertuig, een absoluut SoC-doel instellen.
 
-**Fase 1 · versie 0.1.1.** De app start met de standaardflow gepauzeerd en Testmodus ingeschakeld. Een nieuw energiedoel voor **30% van 26,8 kWh** is **8,04 kWh extra** aan de laadpaal bij 0% laadverlies. Met 10% laadverlies is het doel aan de laadpaal 8,93 kWh.
+**Fase 1 · versie 0.1.2.** De app start met de standaardflow gepauzeerd en Testmodus ingeschakeld. Een nieuw energiedoel voor **30% van 26,8 kWh** is **8,04 kWh extra** aan de laadpaal bij 0% laadverlies. Met 10% laadverlies is het doel aan de laadpaal 8,93 kWh.
 
 Bekijk het dashboard met demogegevens op [desktop](docs/screenshots/desktop.png), [mobiel](docs/screenshots/mobile.png) en in [donker thema](docs/screenshots/dark.png).
 

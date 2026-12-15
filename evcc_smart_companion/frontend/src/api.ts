@@ -12,6 +12,10 @@ export type User = {
 export type Group = { name: string; users: string[]; targets: string[] }
 export type Loadpoint = Routing & { name: string; enabled: boolean }
 export type Connection = { url: string; browser_url: string; auth: 'none' | 'api_key' | 'password'; secret: string }
+export type DetectedEVCC = {
+  slug: string; name: string; status: 'available' | 'auth_required' | 'unreachable' | 'stopped';
+  url: string | null; version: string | null; writable: boolean | null;
+}
 export type Settings = {
   connection: Connection; enabled: boolean; dry_run: boolean; events: boolean; language: Language;
   timezone: string; poll_seconds: number; identify_seconds: number; identify_timeout: number;

@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.1.2
+
+- De installatiehulp zoekt automatisch naar de EVCC-add-on. Met **Automatisch verbinden** test en bewaart de app het gevonden adres.
+- De verbinding zonder inloggegevens gebruikt de laad-API voor de test. EVCC kan daardoor worden gekoppeld voordat een beheerderswachtwoord is ingesteld.
+
 ## 0.1.1
 
 - De Dockerfile kiest het Python-runtime-image rechtstreeks, ook wanneer Home Assistant Supervisor een andere waarde voor `BUILD_FROM` meegeeft.

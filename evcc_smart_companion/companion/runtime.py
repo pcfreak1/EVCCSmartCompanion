@@ -1,24 +1,24 @@
 import asyncio
-import ipaddress
 import os
-import re
 from collections import deque
 from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
-import httpx
 from sqlalchemy import update
 from websockets.exceptions import WebSocketException
 
 from .config import Connection, Settings
 from .flow import Flow
-from .integrations import EVCC, HomeAssistant, IntegrationError, object_value
+from .integrations import EVCC, HomeAssistant, IntegrationError
 from .storage import Store, sessions
+from .supervisor import DetectedEVCC, discover_evcc
 
 
 class Runtime:
-    def __init__(self, path: Path, ha: HomeAssistant | None = None, evcc_transport=None):
+    def __init__(
+        self, path: Path, ha: HomeAssistant | None = None, evcc_transport=None, supervisor_transport=None
+    ):
         self.trace_log: deque = deque(maxlen=150)
         self.store = Store(path)
         self.store.recover()
@@ -27,6 +27,7 @@ class Runtime:
         self.supervisor_token = os.getenv("SUPERVISOR_TOKEN", "")
         self.dev = os.getenv("EVCCSC_DEV") == "1" and not self.supervisor_token
         self.evcc_transport = evcc_transport
+        self.supervisor_transport = supervisor_transport
         api, ws = "http://supervisor/core/api/", "ws://supervisor/core/websocket"
         token = self.supervisor_token
         if self.dev:
@@ -118,7 +119,9 @@ class Runtime:
         adapter = EVCC(connection, self.trace, self.evcc_transport)
         try:
             result = await adapter.state()
-            authenticated = await adapter.auth_status() if result.writable else None
+            authenticated = (
+                await adapter.auth_status() if result.writable and connection.auth != "none" else None
+            )
             return {"snapshot": result, "authenticated": authenticated}
         finally:
             await adapter.close()
@@ -209,60 +212,10 @@ class Runtime:
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 
-    async def discover(self):
-        if not self.supervisor_token:
-            return []
-        headers = {"Authorization": f"Bearer {self.supervisor_token}"}
-        candidates = set()
-        async with httpx.AsyncClient(
-            base_url="http://supervisor", headers=headers, timeout=3, follow_redirects=False, trust_env=False
-        ) as client:
-
-            async def get(path: str) -> dict:
-                try:
-                    response = await client.get(path)
-                    return object_value(response.json().get("data")) if response.is_success else {}
-                except (httpx.HTTPError, ValueError, AttributeError):
-                    return {}
-
-            listing = await get("/info")
-            slugs = {
-                item.get("slug")
-                for item in listing.get("addons", [])
-                if isinstance(item, dict)
-                and isinstance(item.get("slug"), str)
-                and re.fullmatch(r"[a-z0-9]+_evcc(?:-nightly)?", item["slug"])
-            }
-            slugs.update(("49686a9f_evcc", "49686a9f_evcc-nightly"))
-            info, net = await asyncio.gather(
-                asyncio.gather(*(get(f"/addons/{slug}/info") for slug in sorted(slugs))),
-                get("/network/info"),
-            )
-            for app in info:
-                if not app or app.get("state") != "started":
-                    continue
-                port = app.get("ingress_port") or 7070
-                if type(port) is not int or not 1 <= port <= 65535:
-                    continue
-                hosts = [app.get("hostname")]
-                if app.get("host_network") is True or not hosts[0]:
-                    hosts.append("homeassistant")
-                    for interface in net.get("interfaces", []):
-                        for cidr in object_value(interface.get("ipv4")).get("address", []):
-                            with suppress(ValueError):
-                                ip = ipaddress.IPv4Interface(cidr).ip
-                                if not ip.is_loopback and not ip.is_unspecified:
-                                    hosts.append(str(ip))
-                for host in hosts:
-                    if isinstance(host, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", host):
-                        candidates.add(f"http://{host.replace('_', '-')}:{port}")
-
-        async def verify_url(url):
-            try:
-                result = await self.test_evcc(Connection(url=url))
-                return {"url": url, "version": result["snapshot"].version}
-            except IntegrationError as error:
-                return {"url": url, "authentication_required": True} if error.code == "evcc_auth" else None
-
-        checked = await asyncio.gather(*(verify_url(url) for url in sorted(candidates)[:16]))
-        return [result for result in checked if result]
+    async def discover(self) -> list[DetectedEVCC]:
+        return await discover_evcc(
+            self.supervisor_token,
+            self.trace,
+            supervisor_transport=self.supervisor_transport,
+            evcc_transport=self.evcc_transport,
+        )

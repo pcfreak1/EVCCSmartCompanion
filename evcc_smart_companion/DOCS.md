@@ -9,11 +9,11 @@ Start de app. Open **Webinterface openen** als Home Assistant-beheerder. Schakel
 ## EVCC koppelen
 
 1. Open **Installatiehulp** en test Home Assistant. Controleer of de tijdzone klopt en mobiele events verbonden zijn.
-2. Open **Verbindingen** en selecteer **EVCC zoeken**. Als er geen resultaat is, voer een URL in die bereikbaar is vanuit de Companion-container. Gebruik voor Docker de hostnaam op een gedeeld netwerk of het gepubliceerde LAN-adres. Een EVCC-App met host networking is doorgaans bereikbaar via het LAN-adres van de Home Assistant-host op poort 7070. Gebruik bij een andere lokale server de LAN-hostnaam of het adres met de ingestelde poort.
-3. Kies **Geen**, **API-sleutel** of **EVCC-wachtwoord** volgens je EVCC-installatie. Gebruik waar beschikbaar HTTPS voor verkeer tussen machines. Test en sla op. Het veld **EVCC-link op de telefoon** kan verwijzen naar een ander adres dat voor je telefoons bereikbaar is.
+2. Open **Verbindingen**. Companion zoekt automatisch naar de EVCC-add-on. Kies **Automatisch verbinden** bij de gevonden installatie om het adres te testen en op te slaan. Je kunt later opnieuw zoeken met **EVCC zoeken**.
+3. Gebruik **Handmatige verbinding** voor een eigen adres of voor een server die authenticatie vraagt. Gebruik voor de standaard EVCC-add-on het lokale Home Assistant-adres op poort 7070 en kies **Geen**. Kies **API-sleutel** of **EVCC-wachtwoord** als jouw EVCC-server die authenticatie vereist. Test en sla op. Het veld **EVCC-link op de telefoon** kan verwijzen naar een adres dat voor je telefoons bereikbaar is.
 4. Importeer voertuigen en laadpunten. De app bewaart bestaande profielen bij opnieuw importeren. Controleer per voertuig de accucapaciteit, percentages, eerste laadkeuze in de melding, energiedoelen en twee tijden voor morgen.
 
-Versies 0.320.0 en 0.321.0 ondersteunen laadopdrachten. Andere versies kunnen op basis van hun statusrespons alleen-lezen worden bekeken. Veilige ontdekking gebruikt met de standaard Supervisor-rol de beschikbare appstatus en bekende EVCC App-identifiers. Handmatige URL-configuratie werkt ook zonder Supervisor-ontdekking.
+Versies 0.320.0 en 0.321.0 ondersteunen laadopdrachten. Andere versies kunnen op basis van hun statusrespons alleen-lezen worden bekeken. Ontdekking gebruikt met de standaard Supervisor-rol de appstatus, lokale netwerkgegevens en bekende EVCC App-identifiers. Companion koppelt via de lokale EVCC-laad-API. Bij deze versies is voor status en laadopdrachten geen EVCC-beheerdersaccount nodig. De beveiliging van EVCC en Ingress blijft behouden. [EVCC-installatie op Home Assistant](https://docs.evcc.io/en/installation/home-assistant/) · [EVCC API-router](https://github.com/evcc-io/evcc/blob/0.321.0/server/http.go)
 
 ## Ontvangers
 

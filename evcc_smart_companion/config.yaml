@@ -1,5 +1,5 @@
 name: EVCC Smart Companion
-version: "0.1.1"
+version: "0.1.2"
 slug: evcc_smart_companion
 description: Lokale laadplannen via Home Assistant en EVCC.
 url: https://github.com/pcfreak1/EVCCSmartCompanion
