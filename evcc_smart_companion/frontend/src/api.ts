@@ -46,6 +46,9 @@ export type Directory = {
   targets: string[]; users: DirectoryUser[]; users_available: boolean; targets_available: boolean;
   links_available: boolean;
 }
+export type NotificationTestStatus =
+  | { status: 'waiting' | 'expired' }
+  | { status: 'answered'; choice: 'a' | 'b' }
 
 export class ApiError extends Error {
   fields: string[]

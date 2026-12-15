@@ -126,6 +126,46 @@ test('offers local EVCC add-on discovery and connects after confirmation', async
   expect((await saved.json()).connection).toMatchObject({ url, auth: 'none', secret: '' })
 })
 
+test('links and unlinks individual vehicle users on mobile', async ({ page, request }) => {
+  const previous = await (await request.get('/api/settings')).json()
+  previous.vehicles.dacia.users = ['alice']
+  await page.route('**/api/settings', async route => {
+    if (route.request().method() !== 'GET') return await route.continue()
+    return await route.fulfill({ json: previous })
+  }, { times: 1 })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#vehicles')
+  const vehicle = page.locator('section.form-panel').filter({
+    has: page.getByRole('heading', { name: /Dacia Spring$/ }),
+  })
+  const users = vehicle.getByRole('group', { name: 'Gebruikers', exact: true })
+  const linkedUsers = users.getByRole('listitem')
+  const chooser = users.getByRole('combobox', { name: 'Gebruiker toevoegen' })
+  await expect(linkedUsers).toHaveCount(1)
+  await expect(linkedUsers.first()).toContainText('Alice')
+  await expect(chooser.getByRole('option', { name: 'Alice', exact: true })).toHaveCount(0)
+  expect(await page.locator('body').evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(390)
+
+  await chooser.selectOption({ label: 'Bob' })
+  await users.getByRole('button', { name: 'Gebruiker toevoegen', exact: true }).click()
+  await expect(linkedUsers).toHaveCount(2)
+  await users.getByRole('button', { name: 'Ontkoppelen · Alice' }).click()
+  await expect(linkedUsers).toHaveCount(1)
+  await expect(linkedUsers.first()).toContainText('Bob')
+  await expect(chooser.getByRole('option', { name: 'Alice', exact: true })).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Opslaan', exact: true }).click()
+  await expect(page.getByText('Instellingen opgeslagen.', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(linkedUsers).toHaveCount(1)
+  await expect(linkedUsers.first()).toContainText('Bob')
+  const saved = await (await request.get('/api/settings')).json()
+  expect(saved.vehicles.dacia.users).toEqual(['bob'])
+  expect(saved.vehicles.peugeot.users).toEqual(previous.vehicles.peugeot.users)
+  expect(saved.users.alice).toEqual(previous.users.alice)
+})
+
 test('discovers and imports a Home Assistant user with the linked phone', async ({ page, request }) => {
   const previous = await (await request.get('/api/settings')).json()
   await page.route('**/api/settings', async route => {
@@ -182,4 +222,41 @@ test('hiding a load point persists and excludes it from dashboard totals', async
   await page.goto('/#dashboard')
   await expect(dashboardRows).toHaveCount(2)
   await expect(connected).toHaveText('2')
+})
+
+test('plain and interactive notifications work with the charging flow paused', async ({ page, request }) => {
+  const { csrf } = await (await request.get('/api/bootstrap')).json()
+  const previous = await (await request.get('/api/settings')).json()
+  const headers = { 'x-csrf-token': csrf }
+  const paused = await request.put('/api/settings', { headers, data: { ...previous, enabled: false } })
+  expect(paused.ok()).toBe(true)
+
+  try {
+    await page.goto('/#notifications')
+    const form = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Testnotificatie', exact: true }) })
+    await form.getByLabel('Mobiele notificatietargets').fill('notify.mobile_app_bob')
+    await form.getByRole('button', { name: 'Tekstmelding testen' }).click()
+    await expect(page.getByText('Home Assistant heeft de testnotificatie geaccepteerd.')).toBeVisible()
+    const plainInbox = await (await request.get(PHONE + '/mock/notifications')).json()
+    expect(plainInbox.mobile_app_bob.at(-1)).toEqual({
+      title: 'EVCC Smart Companion', message: 'Testnotificatie ontvangen.',
+    })
+
+    await form.getByRole('button', { name: 'Knoppen testen' }).click()
+    await expect(form.getByRole('status')).toHaveText('Wachten op een keuze op je telefoon…')
+    const interactiveInbox = await (await request.get(PHONE + '/mock/notifications')).json()
+    const note = interactiveInbox.mobile_app_bob.at(-1)
+    expect(note.data.actions).toMatchObject([
+      { title: 'Keuze A', action: expect.stringMatching(/^EVCCSC_TEST_/) },
+      { title: 'Keuze B', action: expect.stringMatching(/^EVCCSC_TEST_/) },
+    ])
+    await page.reload()
+    const response = await request.post(PHONE + '/mock/mobile-action', {
+      data: { action: note.data.actions[1].action, user_id: 'bob' },
+    })
+    expect((await response.json()).listeners).toBeGreaterThan(0)
+    await expect(form.getByRole('status')).toHaveText('Keuze B ontvangen.', { timeout: 10000 })
+  } finally {
+    expect((await request.put('/api/settings', { headers, data: previous })).ok()).toBe(true)
+  }
 })

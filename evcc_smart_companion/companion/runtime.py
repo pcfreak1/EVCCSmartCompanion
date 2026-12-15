@@ -11,6 +11,7 @@ from websockets.exceptions import WebSocketException
 from .config import Connection, Settings
 from .flow import Flow
 from .integrations import EVCC, HomeAssistant, IntegrationError
+from .notification_tests import NotificationTests
 from .storage import Store, sessions
 from .supervisor import DetectedEVCC, discover_evcc
 
@@ -35,6 +36,7 @@ class Runtime:
             api, ws = f"{base}/api/", f"ws{base[4:]}/api/websocket"
             token = os.getenv("EVCCSC_HA_TOKEN", "")
         self.ha = ha or HomeAssistant(api, ws, token, self.trace)
+        self.notification_tests = NotificationTests(self.ha)
         self.settings = self.store.settings()
         self.evcc = EVCC(self.settings.connection, self.trace, self.evcc_transport)
         self.flow = Flow(self.store, self.evcc, self.ha)
@@ -202,6 +204,8 @@ class Runtime:
             try:
                 async for message in self.ha.mobile_events(self.ha_ready):
                     delay = 1
+                    if self.notification_tests.answer(message):
+                        continue
                     async with self.lock:
                         await self.flow.answer(message, self.settings)
                     self.wake.set()

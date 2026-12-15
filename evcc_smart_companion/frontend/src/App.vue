@@ -2,9 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Activity, ArrowRight, Bell, CarFront, Check, ChevronRight, CircleAlert, Clock3, Database, FlaskConical, Gauge, History as HistoryIcon, LayoutDashboard, Menu, Moon, Network, PlugZap, Settings as SettingsIcon, Sun, Users, Workflow, X, Zap } from 'lucide-vue-next'
 import { api, ApiError, newVehicle, numberOrDash, parseList } from './api'
-import type { Connection, Dashboard, DetectedEVCC, Directory, DirectoryUser, History, Language, Point, Settings, Snapshot, User } from './api'
+import type { Connection, Dashboard, DetectedEVCC, Directory, DirectoryUser, History, Language, NotificationTestStatus, Point, Settings, Snapshot, User } from './api'
 import { translate } from './i18n'
 import RoutingFields from './RoutingFields.vue'
+import VehicleUsers from './VehicleUsers.vue'
 
 const navigation = [
   { title: 'overview', pages: [{ id: 'dashboard', icon: LayoutDashboard }, { id: 'connections', icon: Network }, { id: 'vehicles', icon: CarFront }, { id: 'loadpoints', icon: PlugZap }] },
@@ -59,6 +60,16 @@ const newVehicleId = ref('')
 const newUserName = ref('')
 const newGroupName = ref('')
 const testTarget = ref('')
+const notificationTestKey = 'evccsc-notification-test'
+const notificationTest = ref<{ id: string; result: NotificationTestStatus | { status: 'unavailable' } }>()
+const notificationTestError = ref('')
+const previousTestId = sessionStorage.getItem(notificationTestKey)
+if (previousTestId) notificationTest.value = { id: previousTestId, result: { status: 'waiting' } }
+const notificationTestStatus = computed(() => {
+  const result = notificationTest.value?.result
+  if (!result) return ''
+  return t(result.status === 'answered' ? `notification_test_answered_${result.choice}` : `notification_test_${result.status}`)
+})
 const discovery = ref<DetectedEVCC[]>()
 const discovering = ref(false)
 const discoveryError = ref('')
@@ -123,6 +134,7 @@ async function refreshPage() {
   try {
     if (page.value === 'history') history.value = await read<History[]>('history')
     if (page.value === 'diagnostics') traces.value = await read<typeof traces.value>('diagnostics')
+    if (page.value === 'notifications') await refreshNotificationTest()
     if (page.value === 'sources') {
       entitiesUnavailable.value = false
       try { entities.value = await read<Entity[]>('entities') }
@@ -141,7 +153,11 @@ onMounted(() => {
   fromHash()
   addEventListener('hashchange', fromHash)
   void start()
-  poll = window.setInterval(() => { if (settings.value) void refreshDashboard() }, 5000)
+  poll = window.setInterval(() => {
+    if (!settings.value) return
+    void refreshDashboard()
+    if (page.value === 'notifications') void refreshNotificationTest()
+  }, 5000)
 })
 onUnmounted(() => {
   removeEventListener('hashchange', fromHash)
@@ -317,10 +333,36 @@ function addPhone(targets: string[], event: Event) {
 function changeTargets(owner: { targets: string[] }, event: Event) {
   owner.targets = parseList((event.target as HTMLTextAreaElement).value)
 }
-function testNotify() {
+async function refreshNotificationTest() {
+  const active = notificationTest.value
+  if (!active || active.result.status !== 'waiting') return
+  try {
+    const result = await read<NotificationTestStatus>(`test/notification/${encodeURIComponent(active.id)}`)
+    if (notificationTest.value !== active) return
+    active.result = result
+    notificationTestError.value = ''
+  } catch (reason) {
+    if (notificationTest.value !== active) return
+    if (reason instanceof ApiError && reason.message === 'notification_test_not_found') {
+      active.result = { status: 'unavailable' }
+      notificationTestError.value = ''
+      sessionStorage.removeItem(notificationTestKey)
+    } else {
+      notificationTestError.value = message(reason)
+    }
+  }
+}
+function testNotify(event: SubmitEvent) {
+  const interactive = event.submitter?.getAttribute('value') === 'interactive'
   void run(async () => {
-    await write('test/notification', { target: testTarget.value.trim() })
-    notice.value = t('sent')
+    const result = await write<{ test_id?: string }>('test/notification', { target: testTarget.value.trim(), interactive })
+    if (result.test_id) {
+      notificationTest.value = { id: result.test_id, result: { status: 'waiting' } }
+      notificationTestError.value = ''
+      sessionStorage.setItem(notificationTestKey, result.test_id)
+    } else {
+      notice.value = t('sent')
+    }
   })
 }
 function calculate() {
@@ -529,7 +571,9 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
                 <label><input v-model="vehicle.energy_plans" type="checkbox">{{ t('energyPlans') }}</label>
                 <label><input v-model="vehicle.soc_plans" type="checkbox">{{ t('socPlans') }}</label>
               </div>
-              <RoutingFields :routing="vehicle" :users="settings.users" :groups="settings.groups" :t="t" />
+              <RoutingFields :routing="vehicle" :users="settings.users" :groups="settings.groups" :t="t">
+                <template #users><VehicleUsers v-model="vehicle.users" :users="settings.users" :t="t" /></template>
+              </RoutingFields>
               <button class="remove" @click="delete settings.vehicles[id]">{{ t('remove') }}</button>
             </section>
           </template>
@@ -617,7 +661,12 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
               <p v-if="directoryError" role="alert">{{ directoryError }}</p>
               <label>{{ t('phoneTargets') }}<input v-model="testTarget" list="phone-targets" required placeholder="notify.mobile_app_…"></label>
               <datalist id="phone-targets"><option v-for="target in liveTargets" :key="target">{{ target }}</option></datalist>
-              <button :disabled="busy">{{ t('setupTest') }}</button>
+              <div class="toolbar">
+                <button type="submit" :disabled="busy">{{ t('textTest') }}</button>
+                <button type="submit" value="interactive" :disabled="busy">{{ t('interactiveTest') }}</button>
+              </div>
+              <p v-if="notificationTestStatus" role="status">{{ notificationTestStatus }}</p>
+              <p v-if="notificationTestError" role="alert">{{ notificationTestError }}</p>
             </form>
           </div>
 

@@ -27,6 +27,7 @@ BASE = Path(__file__).resolve().parents[1]
 
 class TestNotification(Model):
     target: Target
+    interactive: bool = False
 
 
 class Simulation(Model):
@@ -239,8 +240,13 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
         return await state(request).ha.entities()
 
     @app.post("/api/test/notification")
-    async def test_notification(request: Request, test: TestNotification, _user: Admin):
+    async def test_notification(request: Request, test: TestNotification, user_id: Admin):
         current = state(request)
+        if test.interactive:
+            if not current.ha_ws:
+                raise HTTPException(503, "ha_events_unavailable")
+            test_id = await current.notification_tests.send(test.target, user_id, current.settings.language)
+            return {"sent": True, "test_id": test_id}
         nl = current.settings.language == "nl"
         await current.ha.notify(
             test.target,
@@ -250,6 +256,13 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
             },
         )
         return {"sent": True}
+
+    @app.get("/api/test/notification/{test_id}")
+    async def notification_test_status(request: Request, test_id: str, user_id: Admin):
+        result = state(request).notification_tests.status(test_id, user_id)
+        if result is None:
+            raise HTTPException(404, "notification_test_not_found")
+        return result
 
     @app.post("/api/preview")
     async def preview(request: Request, payload: Preview, _user: Admin):

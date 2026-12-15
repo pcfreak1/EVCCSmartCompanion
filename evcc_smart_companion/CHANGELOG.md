@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.1.4
+
+- Bij elk voertuig zie je alleen de gekoppelde gebruikers. Voeg iemand toe via een keuzelijst of kies **Ontkoppelen** naast een naam.
+- **Notificaties** biedt een knop om een interactieve testmelding te sturen. De pagina laat zien welke keuze op de telefoon is gemaakt.
+
 ## 0.1.3
 
 - **Gebruikers** toont Home Assistant-gebruikers en hun gekoppelde telefoons. Je kunt beide overnemen voor de notificatieroutering of een telefoon handmatig toevoegen.

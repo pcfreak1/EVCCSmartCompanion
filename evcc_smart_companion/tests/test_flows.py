@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import update
 
+from companion import notification_tests
 from companion.app import create_app
 from companion.config import Connection, Settings
 from companion.integrations import HomeAssistant, IntegrationError
@@ -334,6 +335,30 @@ async def test_dry_run_and_modes(stack):
     assert stack.evcc.points[0]["alwaysCharge"] == "off"
 
 
+async def test_interactive_notification_answers_are_scoped_and_expire(stack, monkeypatch):
+    clock = 0
+    monkeypatch.setattr(notification_tests, "monotonic", lambda: clock)
+    tests = stack.runtime.notification_tests
+    target = "notify.mobile_app_alice"
+    first = await tests.send(target, "alice", "nl")
+    first_actions = stack.ha.notifications["mobile_app_alice"][-1]["data"]["actions"]
+    second = await tests.send(target, "bob", "nl")
+    second_actions = stack.ha.notifications["mobile_app_alice"][-1]["data"]["actions"]
+
+    assert tests.status(first, "bob") is None
+    assert tests.status(second, "bob") == {"status": "waiting"}
+    assert tests.answer({"data": {"action": second_actions[1]["action"]}})
+    assert tests.answer({"data": {"action": second_actions[0]["action"]}})
+    assert tests.status(second, "bob") == {"status": "answered", "choice": "b"}
+    assert tests.status(first, "alice") == {"status": "waiting"}
+    assert not tests.answer({"data": {"action": "EVCCSC_" + "a" * 32}})
+
+    clock = notification_tests.TEST_WINDOW
+    assert tests.answer({"data": {"action": first_actions[0]["action"]}})
+    assert tests.status(first, "alice") == {"status": "expired"}
+    assert not stack.evcc.calls
+
+
 async def test_fastapi_ingress_admin_csrf_secret_and_validation(stack):
     runtime = stack.runtime
     runtime.dev = False
@@ -371,6 +396,13 @@ async def test_fastapi_ingress_admin_csrf_secret_and_validation(stack):
             assert (
                 await client.post("/api/test/notification", json={"target": "switch.turn_on"})
             ).status_code == 422
+            runtime.ha_ws = False
+            unavailable = await client.post(
+                "/api/test/notification", json={"target": "notify.mobile_app_alice", "interactive": True}
+            )
+            assert unavailable.status_code == 503
+            assert unavailable.json() == {"detail": "ha_events_unavailable"}
+            assert not stack.ha.notifications
 
 
 async def test_temporary_vehicle_detection_does_not_duplicate_notification(stack):

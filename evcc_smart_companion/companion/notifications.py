@@ -76,6 +76,13 @@ TEXT = {
         "Available charging power may be insufficient for this deadline.",
     ),
     "continue": ("Toch instellen", "Set anyway"),
+    "interactive_test_title": ("EVCC Smart Companion · Knoppentest", "EVCC Smart Companion · Action test"),
+    "interactive_test_message": (
+        "Tik op een keuze om de terugkoppeling naar EVCC Smart Companion te testen.",
+        "Tap a choice to test the response in EVCC Smart Companion.",
+    ),
+    "interactive_test_a": ("Keuze A", "Choice A"),
+    "interactive_test_b": ("Keuze B", "Choice B"),
 }
 
 

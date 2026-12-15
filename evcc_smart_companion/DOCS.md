@@ -21,6 +21,8 @@ Open **Gebruikers** om de actieve Home Assistant-gebruikers te zien. Kies **Gebr
 
 Companion gebruikt de telefoons die via een apparaatvolger en een persoon aan een gebruiker in Home Assistant zijn gekoppeld. Je kunt een overige telefoon handmatig aan een profiel toevoegen met zijn `notify.mobile_app_*`-target. Je kunt eigen groepen maken met gebruikers en telefoons.
 
+Open **Voertuigen** om de gekoppelde gebruikers per voertuig te zien. Kies een naam bij **Gebruikers** en klik op **Gebruiker toevoegen** om iemand te koppelen. Verwijder een koppeling met **Ontkoppelen** naast de naam. Kies bovenaan **Opslaan** om de wijzigingen te bewaren.
+
 De app combineert ontvangers op voertuig- en laadpuntniveau. Als beide leeg zijn, gebruikt hij **Notificaties → Standaardontvangers**. Dubbele telefoons krijgen één bericht per stap. Stille uren gelden in de Home Assistant-tijdzone en kunnen over middernacht lopen. Een telefoon die is gekoppeld aan een gebruiker erft diens stille uren en actierechten, ook als hij direct aan een groep is toegevoegd.
 
 Voor lokale aflevering configureer je Local Push in de Home Assistant Companion-app. Op iOS gelden voorwaarden voor de interne URL en wifi-SSID. Op Android stel je hiervoor de permanente verbinding in. Home Assistant beheert de aflevering en eventuele terugval op externe pushdiensten. [Handleiding voor Local Push](https://companion.home-assistant.io/docs/notifications/notification-local/)
@@ -33,7 +35,9 @@ Open **Laadpunten**, vink bij een warmtepomp of boiler **Verbergen op het dashbo
 
 ## Notificaties en laden
 
-Verstuur een testnotificatie onder **Notificaties**, controleer de ontvangst op de telefoon en activeer de standaardflow onder **Flows**. Laat **Testmodus** eerst aan. Een actieve aansluiting doorloopt de volgende stappen.
+Kies onder **Notificaties** je telefoon en gebruik **Tekstmelding testen** voor een gewone melding of **Knoppen testen** voor een interactieve melding. Vouw de melding op je telefoon uit om **Keuze A** en **Keuze B** te zien. Tik binnen vijf minuten op een knop. Onder **Notificaties** verschijnt welke keuze is ontvangen. Deze test controleert de terugkoppeling via Home Assistant en kan ook met een gepauzeerde laadflow worden uitgevoerd. [Interactieve meldingen in de Companion-app](https://companion.home-assistant.io/docs/notifications/actionable-notifications/)
+
+Activeer de standaardflow onder **Flows**. Laat **Testmodus** eerst aan. Een actieve aansluiting doorloopt de volgende stappen.
 
 1. Na stabiele herkenning biedt de eerste melding zonneladen, slimladen of direct laden.
 2. Slimladen biedt twee percentages en **Zelf invoeren**. Gebruik bijvoorbeeld `30`, `8 kWh` of `SoC 80`. Het laatste vereist een bekend actueel SoC, een ingeschakeld voertuigprofiel en ondersteuning in EVCC.
