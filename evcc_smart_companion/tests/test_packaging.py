@@ -22,3 +22,12 @@ def test_supervisor_package_has_assets_versions_permissions_and_architectures():
         assert data[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">2I", data[16:24]) == dimensions
     for name in ("README.md", "DOCS.md", "CHANGELOG.md", "Dockerfile", "uv.lock", "frontend/pnpm-lock.yaml"):
         assert (app / name).stat().st_size > 0
+
+
+def test_supervisor_build_uses_python_even_when_build_from_is_overridden():
+    app = Path(__file__).resolve().parents[1]
+    dockerfile = (app / "Dockerfile").read_text(encoding="utf-8-sig")
+    stages = [line.split() for line in dockerfile.splitlines() if line.startswith("FROM ")]
+    assert stages[-1][1] == "python:3.13-slim-bookworm"
+    config = yaml.safe_load((app / "config.yaml").read_text(encoding="utf-8-sig"))
+    assert config["init"] is True

@@ -1,4 +1,3 @@
-ARG BUILD_FROM=python:3.13-slim-bookworm
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /build
 RUN npm install --global pnpm@11.25.0
@@ -7,7 +6,7 @@ RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-FROM ${BUILD_FROM}
+FROM python:3.13-slim-bookworm
 WORKDIR /opt/companion
 LABEL org.opencontainers.image.title="EVCC Smart Companion" org.opencontainers.image.licenses="MIT"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 EVCCSC_DATA=/data UV_PROJECT_ENVIRONMENT=/opt/venv

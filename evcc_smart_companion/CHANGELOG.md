@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.1.1
+
+- De Dockerfile kiest het Python-runtime-image rechtstreeks, ook wanneer Home Assistant Supervisor een andere waarde voor `BUILD_FROM` meegeeft.
+- De app gebruikt het ingebouwde init-proces van Home Assistant voor het Docker-image zonder S6.
+
 ## 0.1.0
 
 - Home Assistant App met Ingress, onboarding en Nederlandse en Engelse bediening.
