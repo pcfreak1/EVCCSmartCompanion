@@ -11,6 +11,7 @@ from companion import notification_tests
 from companion.app import create_app
 from companion.config import Connection, Settings
 from companion.integrations import HomeAssistant, IntegrationError
+from companion.planning import InputError
 from companion.runtime import Runtime
 from companion.storage import prompts, sessions
 from tests.mocks import MOCK_TOKEN, MockEVCC, MockHA
@@ -400,6 +401,37 @@ async def test_mobile_simulation_uses_saved_vehicle_presets_and_is_isolated(stac
     assert not stack.runtime.store.history()
 
 
+async def test_notification_planner_reuses_real_flow_authorization_and_verification(stack):
+    flow = stack.runtime.flow
+    flow.panel_path = "/app/local_evcc_smart_companion"
+    stack.evcc.plug()
+    await stack.tick()
+    notes = stack.ha.notifications["mobile_app_alice"]
+    link = notes[-1]["data"]["clickAction"]
+    assert link == notes[-1]["data"]["url"]
+    assert link.startswith("/app/local_evcc_smart_companion?evccsc_plan=")
+    prompt_id = link.split("=", 1)[1]
+    with pytest.raises(InputError, match="planner_unavailable"):
+        await flow.planner(prompt_id, "another-admin", stack.settings)
+    assert (await flow.planner(prompt_id, "alice", stack.settings))["vehicle"] == "Dacia Spring"
+
+    soon = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+    warning = await flow.submit_plan(prompt_id, "alice", stack.settings, "30", soon, False)
+    assert warning["status"] == "warning"
+    assert not stack.evcc.calls
+    assert len(notes) == 1
+
+    deadline = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    result = await flow.submit_plan(prompt_id, "alice", stack.settings, "30", deadline, False)
+    assert result["status"] == "saved"
+    assert result["plan"]["goal"] == 8.04
+    assert [call[:2] for call in stack.evcc.calls] == [("energy", 1)]
+    with pytest.raises(InputError, match="planner_unavailable"):
+        await flow.submit_plan(prompt_id, "alice", stack.settings, "60", deadline, False)
+    await stack.tick()
+    assert [note["message"] for note in notes[1:]] == ["clear_notification"]
+
+
 async def test_fastapi_ingress_admin_csrf_secret_and_validation(stack):
     runtime = stack.runtime
     runtime.dev = False
@@ -420,9 +452,12 @@ async def test_fastapi_ingress_admin_csrf_secret_and_validation(stack):
             assert (
                 await client.get("/api/bootstrap", headers={"x-remote-user-id": "bob"})
             ).status_code == 403
+            planner = f"/api/notification-plan/{'a' * 32}"
+            assert (await client.get(planner, headers={"x-remote-user-id": "bob"})).status_code == 403
             client.headers["x-remote-user-id"] = "alice"
             boot = (await client.get("/api/bootstrap")).json()
             assert (await client.put("/api/settings", json={})).status_code == 403
+            assert (await client.post(planner, json={})).status_code == 403
             client.headers["x-csrf-token"] = boot["csrf"]
             assert (
                 await client.put("/api/settings", json={}, headers={"sec-fetch-site": "cross-site"})

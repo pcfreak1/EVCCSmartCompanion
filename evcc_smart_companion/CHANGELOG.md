@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.1.6
+
+- Tik op de laadmelding om in Home Assistant het laadniveau en de eindtijd samen te kiezen. De pagina bevestigt het ingestelde plan en Companion laat de keuzemelding wissen.
+- De laadplanpagina werkt ook vanuit **Laadflow testen** met een voorbeeldauto of opgeslagen voertuigprofiel.
+
 ## 0.1.5
 
 - **Laadflow testen** stuurt de volledige laadflow naar een gekozen telefoon met een voorbeeldauto of een opgeslagen voertuigprofiel. De test gebruikt gesimuleerde EVCC-toestand en toont ook de bevestiging, wijziging en annulering.

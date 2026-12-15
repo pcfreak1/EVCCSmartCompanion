@@ -20,6 +20,8 @@ from .notifications import (
 from .planning import Amount, InputError, energy_for, parse_amount, parse_deadline, suggestions
 from .storage import Store, actions, identifier, now_seconds, prompts, sessions
 
+PLAN_STAGES = {"mode", "amount", "deadline", "warning", "manage"}
+
 
 class Flow:
     def __init__(self, store: Store, evcc: ChargingBackend, ha: HomeAssistant, *, simulation=False):
@@ -31,6 +33,7 @@ class Flow:
         self.history_events: deque = deque(maxlen=200)
         self.simulation = simulation
         self.action_prefix = SIMULATION_ACTION if simulation else CHARGE_ACTION
+        self.panel_path = ""
 
     def zone(self, settings: Settings) -> ZoneInfo:
         try:
@@ -162,6 +165,11 @@ class Flow:
                     buttons.append({"action": "URI", "title": translate(locale, "open"), "uri": evcc_url})
             if not buttons and stage not in {"notice", "manage"}:
                 continue
+            destination = {}
+            if self.panel_path and stage in PLAN_STAGES and "plan" in recipient["roles"]:
+                reference = ("test-" if self.simulation else "") + prompt_id
+                url = f"{self.panel_path}?evccsc_plan={reference}"
+                destination = {"clickAction": url, "url": url}
             payloads[target] = {
                 "sent": False,
                 "cleared": False,
@@ -172,6 +180,7 @@ class Flow:
                         "tag": f"evccsc-{prompt_id}",
                         "notification_icon": "mdi:ev-station",
                         "actions": buttons,
+                        **destination,
                         **({"timeout": 60 * settings.prompt_minutes} if self.simulation else {}),
                     },
                 },
@@ -204,13 +213,10 @@ class Flow:
             choices.sort(key=lambda choice: choice[0] != vehicle.preferred_mode)
             return text("connected", vehicle=name), text("how"), choices
         if stage == "amount":
-            percentages = vehicle.percentages
-            if vehicle.third_percentage is not None:
-                percentages += (vehicle.third_percentage,)
             choices = (
                 [
                     ("amount", f"+{value:g}%", "plan", f"{value:g}", None)
-                    for value in dict.fromkeys(percentages)
+                    for value in self.percentages(vehicle)
                 ]
                 if vehicle.energy_plans
                 else []
@@ -394,17 +400,99 @@ class Flow:
             action = c.execute(select(actions).where(actions.c.id == token)).mappings().first()
             if not action:
                 return None
-            prompt = c.execute(select(prompts).where(prompts.c.id == action["prompt_id"])).mappings().one()
-            if prompt["status"] != "open" or prompt["expires"] <= now_seconds():
-                return None
-            session = (
-                c.execute(
-                    select(sessions).where(sessions.c.id == prompt["session_id"], sessions.c.active.is_(True))
+            opened = self.open_prompt(c, action["prompt_id"])
+            return (action["data"], *opened) if opened else None
+
+    @staticmethod
+    def open_prompt(c, prompt_id: str):
+        prompt = (
+            c.execute(
+                select(prompts).where(
+                    prompts.c.id == prompt_id, prompts.c.status == "open", prompts.c.expires > now_seconds()
                 )
-                .mappings()
-                .first()
             )
-            return (action["data"], prompt, session) if session else None
+            .mappings()
+            .first()
+        )
+        if not prompt:
+            return None
+        session = (
+            c.execute(
+                select(sessions).where(sessions.c.id == prompt["session_id"], sessions.c.active.is_(True))
+            )
+            .mappings()
+            .first()
+        )
+        return (prompt, session) if session else None
+
+    async def planner_session(self, prompt_id: str, user_id: str, settings: Settings):
+        if not settings.enabled:
+            raise InputError("planner_unavailable")
+        with self.store.engine.connect() as c:
+            opened = self.open_prompt(c, prompt_id)
+            if not opened or opened[0]["stage"] not in PLAN_STAGES:
+                raise InputError("planner_unavailable")
+            prompt, session = opened
+            targets = {
+                action["target"]
+                for action in c.scalars(select(actions.c.data).where(actions.c.prompt_id == prompt_id))
+                if action["role"] == "plan" and allowed_user(action, user_id)
+            }
+        if not targets:
+            raise InputError("planner_unavailable")
+        point = await self.point_for_action(session)
+        location = settings.loadpoints.get(str(point.id))
+        if location is not None and not location.enabled:
+            raise InputError("planner_unavailable")
+        access = self.audience(settings, point)
+        if not any(
+            allowed_user({"users": access.get(target, {}).get("roles", {}).get("plan", [])}, user_id)
+            for target in targets
+        ):
+            raise InputError("planner_unavailable")
+        return prompt, session, point
+
+    async def planner(self, prompt_id: str, user_id: str, settings: Settings) -> dict:
+        prompt, _session, point = await self.planner_session(prompt_id, user_id, settings)
+        profile = self.profile(settings, point)
+        context = prompt["data"]["context"]
+        zone = self.zone(settings)
+        return {
+            "vehicle": profile.name,
+            "loadpoint": point.name,
+            "simulation": self.simulation,
+            "dry_run": settings.dry_run,
+            "timezone": zone.key,
+            "percentages": self.percentages(profile) if profile.energy_plans else [],
+            "deadlines": self.deadlines(profile, zone),
+            "amount": context.get("amount"),
+            "deadline": context.get("deadline") or (context.get("plan") or {}).get("deadline"),
+        }
+
+    async def submit_plan(
+        self, prompt_id: str, user_id: str, settings: Settings, amount: str, deadline: str, force: bool
+    ) -> dict:
+        prompt, session, point = await self.planner_session(prompt_id, user_id, settings)
+        requested = parse_amount(amount)
+        plan = self.goal(requested, settings, point)
+        plan["deadline"] = parse_deadline(deadline, datetime.now(UTC), self.zone(settings)).isoformat()
+        with self.store.transaction() as c:
+            if not self.store.claim(c, prompt_id):
+                raise InputError("planner_unavailable")
+            self.record(c, "notification_answered", session, stage=prompt["stage"], response="web_plan")
+        try:
+            outcome = await self.create_plan(
+                session, point, settings, plan, requested, warn=not force, notify=False
+            )
+        except (InputError, IntegrationError) as error:
+            with self.store.transaction() as c:
+                c.execute(update(prompts).where(prompts.c.id == prompt_id).values(status="failed"))
+                self.record(c, "flow_failed", session, reason=str(error))
+            raise
+        with self.store.transaction() as c:
+            status = "open" if outcome == "warning" else "answered"
+            c.execute(update(prompts).where(prompts.c.id == prompt_id).values(status=status))
+        return {"status": outcome, "plan": plan}
 
     async def feedback(self, action, error, *, invalid_input=False):
         locale = action["locale"]
@@ -504,13 +592,27 @@ class Flow:
             "loss_percent": profile.loss_percent if amount.kind == "percent" else None,
         }
 
-    def plan_context(self, amount: Amount, settings: Settings, point: Point) -> dict:
-        vehicle = self.profile(settings, point)
+    @staticmethod
+    def percentages(vehicle: Vehicle) -> list[float]:
+        values = (
+            (*vehicle.percentages, vehicle.third_percentage)
+            if vehicle.third_percentage is not None
+            else vehicle.percentages
+        )
+        return list(dict.fromkeys(values))
+
+    @staticmethod
+    def deadlines(vehicle: Vehicle, zone: ZoneInfo) -> list[str]:
         deadlines = vehicle.deadlines
         if vehicle.third_deadline is not None:
             deadlines += (vehicle.third_deadline,)
-        dates = suggestions(deadlines, datetime.now(UTC), self.zone(settings))
-        return {"amount": amount.model_dump(mode="json"), "suggestions": [dt.isoformat() for dt in dates]}
+        return [dt.isoformat() for dt in suggestions(deadlines, datetime.now(UTC), zone)]
+
+    def plan_context(self, amount: Amount, settings: Settings, point: Point) -> dict:
+        return {
+            "amount": amount.model_dump(mode="json"),
+            "suggestions": self.deadlines(self.profile(settings, point), self.zone(settings)),
+        }
 
     async def advance(self, verb, parsed, context, session, point, settings):
         if verb in {"smart", "amount", "deadline_again"}:
@@ -590,13 +692,14 @@ class Flow:
         soc, soc_time = self.plan_tuple(self.snapshot, point, "soc")
         return bool((energy and energy_time) or (soc and soc_time))
 
-    async def create_plan(self, session, point, settings, plan, amount, *, warn):
+    async def create_plan(self, session, point, settings, plan, amount, *, warn, notify=True):
         deadline = timestamp(plan["deadline"])
         if settings.dry_run:
             with self.store.transaction() as c:
-                self.prompt(c, session, point, settings, "notice", title="dry_run")
+                if notify:
+                    self.prompt(c, session, point, settings, "notice", title="dry_run")
                 self.record(c, "flow_completed", session, dry_run=True, requested_plan=plan)
-            return
+            return "dry_run"
         owned = session["data"].get("owned_plan")
         if owned and not self.matches(point, owned):
             raise InputError("plan_changed")
@@ -613,6 +716,8 @@ class Flow:
         preview = await self.evcc.preview(point.id, plan["kind"], plan["goal"], deadline)
         duration = number(preview.get("duration"))
         if warn and duration and datetime.now(UTC) + timedelta(seconds=duration) > deadline:
+            if not notify:
+                return "warning"
             with self.store.transaction() as c:
                 self.prompt(
                     c,
@@ -623,7 +728,7 @@ class Flow:
                     amount=amount.model_dump(mode="json"),
                     deadline=plan["deadline"],
                 )
-            return
+            return "warning"
         # The preview and the GET plan may take time. Read again before mutating.
         point = await self.point_for_action(session)
         if owned and not self.matches(point, owned):
@@ -651,16 +756,17 @@ class Flow:
         await self.verify(session, lambda state: self.matches(state, plan) and state.mode == "smart")
         title = "plan_updated" if owned else "plan_created"
         with self.store.transaction() as c:
-            self.prompt(
-                c,
-                session,
-                point,
-                settings,
-                "manage",
-                title=title,
-                plan=plan,
-                amount=amount.model_dump(mode="json"),
-            )
+            if notify:
+                self.prompt(
+                    c,
+                    session,
+                    point,
+                    settings,
+                    "manage",
+                    title=title,
+                    plan=plan,
+                    amount=amount.model_dump(mode="json"),
+                )
             self.record(
                 c,
                 title,
@@ -670,6 +776,7 @@ class Flow:
                 soc=plan["goal"] if plan["kind"] == "soc" else None,
             )
             self.record(c, "flow_completed", session)
+        return "saved"
 
     async def remove_plan(self, session, point, settings):
         plan = session["data"].get("owned_plan")

@@ -39,6 +39,8 @@ Kies onder **Notificaties** je telefoon en gebruik **Tekstmelding testen** voor 
 
 Met **Laadflow testen** doorloop je de echte meldingsstappen op je gekozen telefoon met een gesimuleerde aansluiting. Kies de **Voorbeeldauto** voor +30%, +60% en +90% met eindtijden 07:00, 12:00 en 18:00. Je kunt ook een opgeslagen voertuigprofiel kiezen om de eigen voorkeuren te testen. Meldingen beginnen met **Test** en het laadplan wordt alleen in de simulatie ingesteld. De laadflowtest werkt ook als EVCC offline is of de gewone laadflow gepauzeerd staat. Een nieuwe test vervangt de vorige. De test vervalt bij een herstart van Companion.
 
+Tik op de melding zelf voor **Laadplan maken**. Kies op die pagina de gewenste hoeveelheid en eindtijd en klik op **Laadplan instellen**. Je ziet de bevestiging op dezelfde pagina. Companion laat de keuzemelding wissen. De link werkt zolang de laadstap openstaat, voor een Home Assistant-beheerder die via de melding laadplannen mag instellen. Android en de telefoon bepalen of de knoppen in het meldingenpaneel meteen zichtbaar zijn. [Links in Companion-meldingen](https://companion.home-assistant.io/docs/notifications/notifications-basic/#opening-a-url) · [Uitklapbare meldingen in Android](https://developer.android.com/develop/ui/views/notifications/expanded)
+
 Activeer de standaardflow onder **Flows**. Laat **Testmodus** eerst aan. Een actieve aansluiting doorloopt de volgende stappen.
 
 1. Na stabiele herkenning biedt de eerste melding zonneladen, slimladen of direct laden.

@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections import deque
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from time import monotonic
 
@@ -16,7 +16,7 @@ from .notification_tests import NotificationTests
 from .notifications import SIMULATION_ACTION
 from .planning import InputError
 from .storage import Store, sessions
-from .supervisor import DetectedEVCC, discover_evcc
+from .supervisor import DetectedEVCC, companion_panel, discover_evcc
 
 
 class Runtime:
@@ -45,6 +45,8 @@ class Runtime:
         self.settings = self.store.settings()
         self.evcc = EVCC(self.settings.connection, self.trace, self.evcc_transport)
         self.flow = Flow(self.store, self.evcc, self.ha)
+        if self.dev:
+            self.flow.panel_path = "/"
         self.evcc_status = "waiting" if self.settings.connection.url else "unconfigured"
         self.ha_status = "waiting" if self.ha.token else "unconfigured"
         self.ha_ws = False
@@ -160,7 +162,19 @@ class Runtime:
                 if reported and reported.capacity_kwh and reported.capacity_kwh > 0
                 else None,
             )
+            self.simulation.flow.panel_path = self.flow.panel_path
             return await self.simulation.start()
+
+    @asynccontextmanager
+    async def notification_planner(self, reference: str):
+        if reference.startswith("test-"):
+            async with self.simulation_lock:
+                if self.simulation is None:
+                    raise InputError("planner_unavailable")
+                yield self.simulation.flow, self.simulation.settings, reference[5:]
+        else:
+            async with self.lock:
+                yield self.flow, self.settings, reference
 
     async def poll_once(self):
         if monotonic() >= self.next_ha_check:
@@ -168,6 +182,8 @@ class Runtime:
                 await self.check_ha()
             except IntegrationError:
                 pass
+            if self.supervisor_token and not self.flow.panel_path:
+                self.flow.panel_path = await companion_panel(self.supervisor_token, self.supervisor_transport)
             self.next_ha_check = monotonic() + 30
         online = False
         if self.settings.connection.url:

@@ -5,6 +5,7 @@ import { api, ApiError, newVehicle, numberOrDash, parseList } from './api'
 import type { Connection, Dashboard, DetectedEVCC, Directory, DirectoryUser, History, Language, NotificationTestStatus, Point, Settings, Snapshot, User } from './api'
 import { translate } from './i18n'
 import RoutingFields from './RoutingFields.vue'
+import NotificationPlanner from './NotificationPlanner.vue'
 import VehicleUsers from './VehicleUsers.vue'
 
 const navigation = [
@@ -54,6 +55,8 @@ const error = ref('')
 const notice = ref('')
 const busy = ref(false)
 const page = ref('dashboard')
+const plannerReference = ref('')
+let lastPlanFromUrl = ''
 const wizard = ref(-1)
 const menu = ref(false)
 const newVehicleId = ref('')
@@ -146,15 +149,35 @@ async function refreshPage() {
 
 function fromHash() {
   const candidate = location.hash.slice(1)
-  page.value = pages.has(candidate) ? candidate : 'dashboard'
+  plannerReference.value = candidate.match(/^plan\/((?:test-)?[A-Za-z0-9_-]{32})$/)?.[1] ?? ''
+  page.value = plannerReference.value ? 'notificationPlan' : pages.has(candidate) ? candidate : 'dashboard'
   void refreshPage()
 }
 
+function openPlanFromUrl() {
+  let reference = new URLSearchParams(location.search).get('evccsc_plan')
+  if (!reference && window.parent !== window) {
+    try { reference = new URLSearchParams(window.parent.location.search).get('evccsc_plan') }
+    catch { /* The add-on can be shown outside its Home Assistant origin. */ }
+  }
+  if (!reference || !/^(?:test-)?[A-Za-z0-9_-]{32}$/.test(reference)) {
+    lastPlanFromUrl = ''
+    return
+  }
+  if (reference !== lastPlanFromUrl) {
+    lastPlanFromUrl = reference
+    location.hash = 'plan/' + reference
+    fromHash()
+  }
+}
+
 onMounted(() => {
+  openPlanFromUrl()
   fromHash()
   addEventListener('hashchange', fromHash)
   void start()
   poll = window.setInterval(() => {
+    openPlanFromUrl()
     if (!settings.value) return
     void refreshDashboard()
     if (page.value === 'notifications') void refreshNotificationTest()
@@ -457,7 +480,9 @@ const status = (value?: string) => t(value && ['online', 'read_only', 'waiting',
           <div v-if="notice" class="feedback success" role="status"><Check :size="18" />{{ notice }}</div>
           <div v-if="busy" class="sr-only" role="status">{{ t('busy') }}</div>
 
-          <template v-if="page === 'dashboard'">
+          <NotificationPlanner v-if="page === 'notificationPlan'" :key="plannerReference" :reference="plannerReference"
+            :csrf="csrf" :lang="lang" :t="t" />
+          <template v-else-if="page === 'dashboard'">
             <section v-if="!settings.connection.url" class="setup-callout">
               <div class="setup-icon"><PlugZap :size="28" /></div>
               <div><h2>{{ t('setupTitle') }}</h2><p>{{ t('setupDescription') }}</p></div>

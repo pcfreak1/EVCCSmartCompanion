@@ -11,6 +11,25 @@ from .integrations import EVCC, IntegrationError, Snapshot, Trace, object_value
 
 KNOWN_EVCC_APPS = ("49686a9f_evcc", "49686a9f_evcc-nightly")
 EVCC_APP = re.compile(r"[a-z0-9]+_evcc(?:-nightly)?")
+COMPANION_APP = re.compile(r"[a-z0-9]+_evcc_smart_companion")
+
+
+async def companion_panel(token: str, transport: httpx.AsyncBaseTransport | None = None) -> str:
+    async with httpx.AsyncClient(
+        base_url="http://supervisor",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=3,
+        follow_redirects=False,
+        trust_env=False,
+        transport=transport,
+    ) as client:
+        try:
+            response = await client.get("/addons/self/info")
+            data = object_value(object_value(response.json()).get("data")) if response.is_success else {}
+        except (httpx.HTTPError, ValueError):
+            return ""
+    slug = data.get("slug")
+    return f"/app/{slug}" if isinstance(slug, str) and COMPANION_APP.fullmatch(slug) else ""
 
 
 class DetectedEVCC(BaseModel):

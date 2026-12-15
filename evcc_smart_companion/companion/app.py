@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -37,6 +38,15 @@ class Simulation(Model):
 class MobileSimulationRequest(Model):
     target: Target
     vehicle_id: Key | None = None
+
+
+class NotificationPlan(Model):
+    amount: str = Field(min_length=1, max_length=80)
+    deadline: str = Field(min_length=1, max_length=80)
+    force: bool = False
+
+
+PlanReference = Annotated[str, PathParam(pattern=r"^(?:test-)?[A-Za-z0-9_-]{32}$")]
 
 
 def create_app(runtime: Runtime | None = None, *, background: bool = True):
@@ -272,6 +282,27 @@ def create_app(runtime: Runtime | None = None, *, background: bool = True):
     async def test_charging_flow(request: Request, test: MobileSimulationRequest, _user: Admin):
         sent = await state(request).simulate_mobile_flow(test.target, test.vehicle_id)
         return {"sent": sent}
+
+    @app.get("/api/notification-plan/{reference}")
+    async def notification_planner(request: Request, reference: PlanReference, user_id: Admin):
+        current = state(request)
+        async with current.notification_planner(reference) as (flow, settings, prompt_id):
+            return await flow.planner(prompt_id, user_id, settings)
+
+    @app.post("/api/notification-plan/{reference}")
+    async def submit_notification_plan(
+        request: Request, reference: PlanReference, plan: NotificationPlan, user_id: Admin
+    ):
+        current = state(request)
+        async with current.notification_planner(reference) as (flow, settings, prompt_id):
+            try:
+                return await flow.submit_plan(
+                    prompt_id, user_id, settings, plan.amount, plan.deadline, plan.force
+                )
+            finally:
+                current.wake.set()
+                if flow.simulation:
+                    await flow.dispatch(evcc_online=False, ha_ready=current.ha_ws)
 
     @app.post("/api/preview")
     async def preview(request: Request, payload: Preview, _user: Admin):

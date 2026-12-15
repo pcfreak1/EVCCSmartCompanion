@@ -315,3 +315,35 @@ test('the simulated mobile charging flow works without an EVCC connection', asyn
     expect((await request.put('/api/settings', { headers, data: previous })).ok()).toBe(true)
   }
 })
+
+test('tapping a charging notification opens both choices in the Home Assistant app panel', async ({ page, request }) => {
+  const inbox = async () => (await (await request.get(PHONE + '/mock/notifications')).json()).mobile_app_bob
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/#notifications')
+  await page.getByLabel('Mobiele notificatietargets').fill('notify.mobile_app_bob')
+  await page.getByRole('button', { name: 'Laadflow testen', exact: true }).click()
+  await expect(page.getByText('Testlaadflow gestart. Open de melding op je telefoon.')).toBeVisible()
+  const note = (await inbox()).at(-1)
+  expect(note.data.clickAction).toMatch(/^\/\?evccsc_plan=test-/)
+  expect(note.data.url).toBe(note.data.clickAction)
+  const link = new URL(note.data.clickAction, 'http://127.0.0.1:8099')
+  link.pathname = '/app/mock_evcc_smart_companion'
+
+  await page.route(/\/app\/mock_evcc_smart_companion\?/, route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><meta name="viewport" content="width=device-width"><iframe title="EVCC" src="/" style="border: 0; width: 100%; height: 95vh"></iframe>',
+  }))
+  await page.goto(link.href)
+  const planner = page.frameLocator('iframe[title="EVCC"]')
+  await expect(planner.getByRole('heading', { name: 'Laadplan maken' })).toBeVisible()
+  await planner.getByRole('combobox', { name: 'Hoeveelheid', exact: true }).selectOption('30')
+  await planner.getByRole('combobox', { name: /^Deadline/ }).selectOption({ index: 2 })
+  await planner.getByRole('button', { name: 'Laadplan instellen' }).click()
+  await expect(planner.getByRole('status')).toContainText('Laadplan ingesteld')
+  await expect(planner.getByRole('status')).toContainText('8,04')
+  await expect.poll(async () => (await inbox()).at(-1)).toEqual({
+    message: 'clear_notification', data: { tag: note.data.tag },
+  })
+  await page.reload()
+  await expect(planner.getByRole('alert')).toContainText('Deze melding is verlopen')
+})

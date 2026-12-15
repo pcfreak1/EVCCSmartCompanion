@@ -3,6 +3,24 @@ import pytest
 
 from companion.config import Connection
 from companion.runtime import Runtime
+from companion.supervisor import companion_panel
+
+
+@pytest.mark.parametrize(
+    ("slug", "expected"),
+    [
+        ("af1d031b_evcc_smart_companion", "/app/af1d031b_evcc_smart_companion"),
+        ("local_evcc_smart_companion", "/app/local_evcc_smart_companion"),
+        ("//other-host", ""),
+    ],
+)
+async def test_notification_link_uses_the_installed_app_slug(slug, expected):
+    def supervisor(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://supervisor/addons/self/info"
+        assert request.headers["Authorization"] == "Bearer test-supervisor"
+        return httpx.Response(200, json={"data": {"slug": slug}})
+
+    assert await companion_panel("test-supervisor", httpx.MockTransport(supervisor)) == expected
 
 
 async def test_default_role_detects_evcc_on_the_supervisor_bridge_without_credentials(tmp_path, monkeypatch):
